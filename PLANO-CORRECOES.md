@@ -71,6 +71,41 @@ Hoje: **31 erros de ruff** e **16 de mypy**.
 
 ---
 
+## Etapa 3B — Backend: achados da revisão de segurança
+
+Origem: revisão automática de segurança sobre o commit inicial, achados confirmados no código.
+Importa sobretudo para a Etapa 6, quando a API fica exposta na internet via Ngrok.
+
+- [ ] **Autenticação nas rotas que alteram dados** (`POST /register`, `DELETE /registered/{name}`,
+  `DELETE /registered`): exigir o header `X-API-Key` igual à variável `FACEVISION_API_KEY`,
+  comparando com `secrets.compare_digest`. Sem header ou chave errada → 401. Sem a variável
+  definida no servidor → 503 (falha fechada: nunca aceitar escrita sem chave configurada).
+  `GET /registered` e `POST /recognize` continuam abertos (só leem).
+- [ ] **Nome duplicado não sobrescreve:** `POST /register` com nome já cadastrado → 409.
+- [ ] **Limite de resolução** (bomba de descompressão): rejeitar imagens acima de
+  ~1920×1080 px *antes* de alocar a imagem decodificada (`OPENCV_IO_MAX_IMAGE_PIXELS`
+  definido antes do primeiro `import cv2`) e, como defesa extra, checar `img.shape` após
+  decodificar. Imagem grande demais → 400 com mensagem clara.
+- [ ] **`download_models.py`:** baixar por HTTPS, conferir SHA-256 fixado no código antes de
+  descompactar, apagar o arquivo e abortar se não bater; descompactar em blocos (não `read()` inteiro).
+  O hash vem de fonte confiável (anotar no código de onde veio), não do primeiro download.
+- [ ] **`make run`:** bind em `127.0.0.1` (com o túnel único da Etapa 6 o backend só é
+  acessado via proxy do Vite, nunca direto).
+- [ ] Documentar `FACEVISION_API_KEY` no README e num `backend/.env.example`.
+
+**Testes novos:** escrita sem chave → 401; chave errada → 401; servidor sem chave configurada → 503;
+nome duplicado → 409; imagem acima do limite de pixels → 400; hash divergente → download abortado
+e arquivo removido (com o download simulado, sem rede).
+
+**Frontend** (feito na Etapa 5, quando o frontend já compila): enviar `X-API-Key` nas rotas de
+escrita, com a chave digitada pelo usuário na interface e guardada só em `sessionStorage`,
+**nunca** embutida no bundle via `VITE_*` (ficaria pública para quem abrir a URL do Ngrok);
+mostrar mensagens claras para 401 e 409.
+
+**Aceite:** `make check` passa por inteiro.
+
+---
+
 ## Etapa 4 — Frontend abre (`npm run dev` / `build` falham hoje)
 
 - [ ] `src/main.tsx` importa `./index.css`, que não existe. Restaurar a partir da v1:
@@ -92,6 +127,8 @@ Hoje: ~20 erros de tsc, 40 de ESLint, 5 testes falhando (31/36).
 - [ ] `useCamera.stop()`: não usar `instanceof MediaStream` (não existe no jsdom); checar se
   `srcObject` tem `getTracks`. Isso corrige os 5 testes do `useCamera`.
 - [ ] Corrigir os 40 erros de ESLint (`npm run lint:fix` + manual) sem desativar regras.
+- [ ] Parte frontend da Etapa 3B: `X-API-Key` nas rotas de escrita (chave digitada pelo usuário,
+  em `sessionStorage`, nunca em `VITE_*`) e mensagens para 401/409, com testes.
 
 **Aceite:** `npm run check` e `npm run build` passam.
 
