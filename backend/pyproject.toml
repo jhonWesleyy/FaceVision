@@ -1,0 +1,114 @@
+[project]
+name = "facevision-backend"
+version = "1.0.0"
+description = "FaceVision — API de reconhecimento facial em tempo real"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.6",
+    "python-multipart>=0.0.9",
+    "pydantic>=2.8.2",
+    "opencv-python>=4.10.0.84",
+    "face-recognition>=1.3.0",
+    "numpy>=1.26.4",
+    "dlib>=19.24.4",
+]
+
+[project.optional-dependencies]
+expressions = [
+    "deepface>=0.0.92",
+]
+dev = [
+    "pytest>=8.3.3",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.27.2",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+    "opencv-stubs>=0.0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# ── uv ────────────────────────────────────────────────────────────────────────
+[tool.uv]
+dev-dependencies = [
+    "pytest>=8.3.3",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.27.2",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+    "opencv-stubs>=0.0.8",
+]
+
+# ── ruff ──────────────────────────────────────────────────────────────────────
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["."]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "UP",   # pyupgrade
+    "N",    # pep8-naming
+    "ANN",  # flake8-annotations (tipagem)
+    "RUF",  # ruff-specific rules
+    "SIM",  # flake8-simplify
+    "TCH",  # flake8-type-checking
+]
+ignore = [
+    "ANN101",  # self não precisa de tipo
+    "ANN102",  # cls não precisa de tipo
+    "ANN401",  # permite Any quando necessário
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["routers", "services", "models"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+# ── mypy ──────────────────────────────────────────────────────────────────────
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+show_error_codes = true
+# Libs sem stubs completos — ignora erros de importação
+[[tool.mypy.overrides]]
+module = [
+    "cv2.*",
+    "face_recognition.*",
+    "dlib.*",
+    "deepface.*",
+]
+ignore_missing_imports = true
+
+# ── pytest ────────────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short --durations=10 --color=yes"
+markers = [
+    "unit: testes unitários (sem I/O externo)",
+    "integration: testes de integração (HTTP, arquivo)",
+    "slow: testes que demoram mais de 2 segundos",
+]

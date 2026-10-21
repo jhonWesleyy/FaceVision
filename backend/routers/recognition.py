@@ -1,0 +1,150 @@
+"""Router de reconhecimento e registro de rostos."""
+
+from __future__ import annotations
+
+import cv2
+import face_recognition
+import numpy as np
+from fastapi import APIRouter, HTTPException
+
+from models.schemas import (
+    BoundingBox,
+    DeleteResult,
+    ImagePayload,
+    RecognizedFace,
+    RecognizePayload,
+    RecognizeResult,
+    RegisteredList,
+    RegisterPayload,
+    RegisterResult,
+)
+from services.face_service import decode_image, encode_image
+from services.storage import FaceEncoding, load_known_faces, save_known_faces
+
+router = APIRouter()
+
+# Cores BGR para anotação
+_COLOR_KNOWN: tuple[int, int, int] = (0, 255, 100)
+_COLOR_UNKNOWN: tuple[int, int, int] = (0, 80, 255)
+
+
+@router.post("/register", response_model=RegisterResult, summary="Registrar rosto")
+def register_face(payload: RegisterPayload) -> RegisterResult:
+    """Registra um novo rosto associado a um nome no banco de embeddings."""
+    try:
+        img = decode_image(payload.image)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Imagem inválida: {exc}") from exc
+
+    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb)  # type: ignore[assignment]
+
+    if not encodings:
+        raise HTTPException(status_code=422, detail="Nenhum rosto detectado na imagem.")
+
+    known = load_known_faces()
+    known[payload.name] = encodings[0]
+    save_known_faces(known)
+
+    return RegisterResult(
+        success=True,
+        message=f"Rosto de '{payload.name}' registrado com sucesso!",
+        name=payload.name,
+    )
+
+
+@router.post("/recognize", response_model=RecognizeResult, summary="Reconhecer rostos")
+def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
+    """Reconhece rostos na imagem comparando com o banco de embeddings registrados."""
+    try:
+        img = decode_image(payload.image)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Imagem inválida: {exc}") from exc
+
+    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)  # type: ignore[assignment]
+    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb, locations)  # type: ignore[assignment]
+
+    known = load_known_faces()
+    known_names = list(known.keys())
+    known_encs = list(known.values())
+
+    recognized: list[RecognizedFace] = []
+    unknown_count = 0
+    annotated = img.copy()
+
+    for enc, loc in zip(encodings, locations, strict=True):
+        top, right, bottom, left = loc
+        name = "Desconhecido"
+        confidence = 0.0
+
+        if known_encs:
+            distances: FaceEncoding = face_recognition.face_distance(known_encs, enc)  # type: ignore[assignment]
+            best_idx = int(np.argmin(distances))
+            best_dist = float(distances[best_idx])
+
+            if best_dist <= payload.tolerance:
+                name = known_names[best_idx]
+                confidence = round(1.0 - best_dist, 3)
+            else:
+                unknown_count += 1
+        else:
+            unknown_count += 1
+
+        color = _COLOR_KNOWN if name != "Desconhecido" else _COLOR_UNKNOWN
+        cv2.rectangle(annotated, (left, top), (right, bottom), color, 2)
+        cv2.rectangle(annotated, (left, bottom - 30), (right, bottom), color, cv2.FILLED)
+
+        label = f"{name} ({confidence:.0%})" if name != "Desconhecido" else name
+        cv2.putText(
+            annotated, label, (left + 4, bottom - 8),
+            cv2.FONT_HERSHEY_DUPLEX, 0.5, (255, 255, 255), 1,
+        )
+
+        if name != "Desconhecido":
+            recognized.append(
+                RecognizedFace(
+                    name=name,
+                    confidence=confidence,
+                    location=BoundingBox(top=top, right=right, bottom=bottom, left=left),
+                )
+            )
+
+    return RecognizeResult(
+        recognized=recognized,
+        unknown_count=unknown_count,
+        annotated_image=encode_image(annotated),
+    )
+
+
+@router.get("/registered", response_model=RegisteredList, summary="Listar rostos registrados")
+def list_registered() -> RegisteredList:
+    """Lista todos os nomes de rostos registrados no banco."""
+    known = load_known_faces()
+    return RegisteredList(names=list(known.keys()), total=len(known))
+
+
+@router.delete(
+    "/registered/{name}",
+    response_model=DeleteResult,
+    summary="Remover rosto registrado",
+)
+def delete_registered(name: str) -> DeleteResult:
+    """Remove um rosto registrado pelo nome."""
+    known = load_known_faces()
+
+    if name not in known:
+        raise HTTPException(status_code=404, detail=f"'{name}' não encontrado.")
+
+    del known[name]
+    save_known_faces(known)
+
+    return DeleteResult(success=True, message=f"'{name}' removido com sucesso.")
+
+
+@router.delete("/registered", response_model=DeleteResult, summary="Limpar todos os rostos")
+def clear_all_registered() -> DeleteResult:
+    """Remove todos os rostos registrados."""
+    save_known_faces({})
+    return DeleteResult(success=True, message="Todos os rostos foram removidos.")

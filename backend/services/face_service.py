@@ -1,0 +1,136 @@
+"""Utilitários de processamento de imagem para o FaceVision."""
+
+from __future__ import annotations
+
+import base64
+
+import cv2
+import numpy as np
+from numpy.typing import NDArray
+
+from models.schemas import FaceBox
+
+# Tipos de imagem usados internamente
+ImageBGR = NDArray[np.uint8]
+
+# Classificadores Haar Cascade do OpenCV
+_face_cascade = cv2.CascadeClassifier(
+    cv2.data.haarcascades + "haarcascade_frontalface_default.xml"  # type: ignore[attr-defined]
+)
+_eye_cascade = cv2.CascadeClassifier(
+    cv2.data.haarcascades + "haarcascade_eye.xml"  # type: ignore[attr-defined]
+)
+
+
+def decode_image(b64_string: str) -> ImageBGR:
+    """Decodifica uma imagem Base64 (com ou sem prefixo data URL) para array NumPy BGR.
+
+    Args:
+        b64_string: String Base64, com ou sem prefixo ``data:image/...;base64,``.
+
+    Returns:
+        Array NumPy BGR de dtype uint8.
+
+    Raises:
+        ValueError: Quando a string não pode ser decodificada como imagem válida.
+    """
+    if "," in b64_string:
+        b64_string = b64_string.split(",", maxsplit=1)[1]
+
+    try:
+        raw_bytes = base64.b64decode(b64_string)
+    except Exception as exc:
+        raise ValueError(f"Base64 inválido: {exc}") from exc
+
+    arr = np.frombuffer(raw_bytes, dtype=np.uint8)
+    img: ImageBGR | None = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+
+    if img is None:
+        raise ValueError("Não foi possível decodificar a imagem.")
+
+    return img
+
+
+def encode_image(img: ImageBGR, quality: int = 85) -> str:
+    """Codifica um array NumPy BGR em string Base64 JPEG.
+
+    Args:
+        img: Imagem BGR como array NumPy uint8.
+        quality: Qualidade JPEG de 0 a 100 (padrão 85).
+
+    Returns:
+        String Base64 sem prefixo data URL.
+    """
+    success, buffer = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not success:
+        raise RuntimeError("Falha ao codificar imagem em JPEG.")
+    return base64.b64encode(buffer).decode("utf-8")
+
+
+def detect_faces_opencv(img: ImageBGR) -> tuple[list[FaceBox], ImageBGR]:
+    """Detecta rostos usando Haar Cascade e retorna bounding boxes e imagem anotada.
+
+    Args:
+        img: Imagem BGR de entrada. Não é modificada.
+
+    Returns:
+        Tupla (lista de FaceBox, imagem anotada BGR).
+    """
+    gray: NDArray[np.uint8] = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    annotated: ImageBGR = img.copy()
+
+    detections = _face_cascade.detectMultiScale(
+        gray,
+        scaleFactor=1.1,
+        minNeighbors=5,
+        minSize=(30, 30),
+        flags=cv2.CASCADE_SCALE_IMAGE,
+    )
+
+    results: list[FaceBox] = []
+
+    if len(detections) == 0:
+        return results, annotated
+
+    img_area = img.shape[0] * img.shape[1]
+    color_main = (0, 220, 180)
+    color_corner = (0, 255, 150)
+
+    for x, y, w, h in detections:
+        # Retângulo principal
+        cv2.rectangle(annotated, (x, y), (x + w, y + h), color_main, 2)
+
+        # Cantos estilizados
+        corner_len = min(w, h) // 5
+        thickness = 3
+        for cx, cy, dx, dy in [
+            (x, y, 1, 1),
+            (x + w, y, -1, 1),
+            (x, y + h, 1, -1),
+            (x + w, y + h, -1, -1),
+        ]:
+            cv2.line(annotated, (cx, cy), (cx + dx * corner_len, cy), color_corner, thickness)
+            cv2.line(annotated, (cx, cy), (cx, cy + dy * corner_len), color_corner, thickness)
+
+        # Label
+        label = f"Rosto ({w}x{h}px)"
+        cv2.putText(annotated, label, (x, y - 8), cv2.FONT_HERSHEY_DUPLEX, 0.5, color_main, 1)
+
+        # Olhos dentro da região do rosto
+        roi_gray: NDArray[np.uint8] = gray[y : y + h, x : x + w]
+        eyes = _eye_cascade.detectMultiScale(
+            roi_gray, scaleFactor=1.1, minNeighbors=10, minSize=(15, 15)
+        )
+        for ex, ey, ew, _ in eyes:
+            center = (x + ex + ew // 2, y + ey + ew // 2)
+            cv2.circle(annotated, center, ew // 2, (255, 200, 0), 1)
+
+        # Confiança estimada pelo tamanho relativo ao frame
+        confidence = min(float(w * h) / (img_area * 0.08), 1.0)
+        confidence = max(confidence, 0.5)
+
+        results.append(
+            FaceBox(x=int(x), y=int(y), width=int(w), height=int(h), confidence=round(confidence, 2))
+        )
+
+    return results, annotated
