@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import base64
+import io
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
+from PIL import Image, UnidentifiedImageError
 
 from models.schemas import FaceBox
 
 # Tipos de imagem usados internamente
 ImageBGR = NDArray[np.uint8]
+
+# Limite de resolução (proteção contra bomba de descompressão). Vale para o total de
+# pixels, então 1080x1920 (retrato) também é aceito.
+MAX_IMAGE_PIXELS = 1920 * 1080
 
 # Classificadores Haar Cascade do OpenCV
 _face_cascade = cv2.CascadeClassifier(
@@ -32,7 +38,8 @@ def decode_image(b64_string: str) -> ImageBGR:
         Array NumPy BGR de dtype uint8.
 
     Raises:
-        ValueError: Quando a string não pode ser decodificada como imagem válida.
+        ValueError: Quando a string não pode ser decodificada como imagem válida
+            ou a imagem excede ``MAX_IMAGE_PIXELS``.
     """
     if "," in b64_string:
         b64_string = b64_string.split(",", maxsplit=1)[1]
@@ -42,13 +49,33 @@ def decode_image(b64_string: str) -> ImageBGR:
     except Exception as exc:
         raise ValueError(f"Base64 inválido: {exc}") from exc
 
+    # Lê só o cabeçalho (Image.open é preguiçoso) para checar a resolução antes de
+    # alocar a imagem inteira. Não usamos OPENCV_IO_MAX_IMAGE_PIXELS porque o OpenCV
+    # só lê essa variável no primeiro `import cv2`, o que depende da ordem de imports.
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as probe:
+            width, height = probe.size
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
+        raise ValueError("Formato de imagem não reconhecido.") from exc
+
+    _check_resolution(width, height)
+
     arr = np.frombuffer(raw_bytes, dtype=np.uint8)
     decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
     if decoded is None:
         raise ValueError("Não foi possível decodificar a imagem.")
 
+    # Defesa extra: o OpenCV pode discordar do cabeçalho lido pelo Pillow.
+    _check_resolution(decoded.shape[1], decoded.shape[0])
+
     return np.asarray(decoded, dtype=np.uint8)
+
+
+def _check_resolution(width: int, height: int) -> None:
+    """Lança ValueError se a imagem passar de ``MAX_IMAGE_PIXELS``."""
+    if width * height > MAX_IMAGE_PIXELS:
+        raise ValueError(f"Imagem grande demais: {width}x{height} px (máximo 1920x1080).")
 
 
 def encode_image(img: ImageBGR, quality: int = 85) -> str:

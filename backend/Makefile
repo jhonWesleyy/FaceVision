@@ -11,9 +11,10 @@ install:
 install-full:
 	uv sync --extra expressions
 
-# Inicia o servidor de desenvolvimento
+# Inicia o servidor de desenvolvimento (só localhost; acesso externo via proxy do Vite).
+# Carrega backend/.env se existir (ver .env.example).
 run:
-	uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+	uv run uvicorn main:app --host 127.0.0.1 --port 8000 --reload $(if $(wildcard .env),--env-file .env,)
 
 # Linting com ruff
 lint:

@@ -472,9 +472,10 @@ facevision/
 
 | Variável | Padrão | Descrição |
 |----------|--------|-----------|
+| `FACEVISION_API_KEY` | — | Chave exigida no header `X-API-Key` para registrar e remover rostos. Sem ela, essas rotas respondem 503 (leitura e reconhecimento continuam funcionando). |
 | `ALLOWED_ORIGINS` | `http://localhost:5173` | Origens aceitas pelo CORS, separadas por vírgula. Ex.: `ALLOWED_ORIGINS="http://localhost:5173,https://abc123.ngrok-free.app" make run` |
 
-Nenhuma variável é obrigatória. O caminho do banco de embeddings (`data/known_faces.json`) e do modelo dlib (`models/shape_predictor_68_face_landmarks.dat`) são relativos ao diretório do projeto.
+Copie `backend/.env.example` para `backend/.env` e preencha: o `make run` carrega o arquivo automaticamente. O caminho do banco de embeddings (`data/known_faces.json`) e do modelo dlib (`models/shape_predictor_68_face_landmarks.dat`) são relativos ao diretório do projeto.
 
 ---
 

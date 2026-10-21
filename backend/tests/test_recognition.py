@@ -30,44 +30,68 @@ class TestListRegistered:
 
 
 class TestDeleteRegistered:
-    def test_delete_existing_returns_200(self, client: TestClient, populated_faces_db: str) -> None:
-        resp = client.delete("/api/recognition/registered/TestUser")
+    def test_delete_existing_returns_200(
+        self, client: TestClient, populated_faces_db: str, auth_headers: dict[str, str]
+    ) -> None:
+        resp = client.delete("/api/recognition/registered/TestUser", headers=auth_headers)
         assert resp.status_code == 200
         assert resp.json()["success"] is True
 
-    def test_delete_removes_from_list(self, client: TestClient, populated_faces_db: str) -> None:
-        client.delete("/api/recognition/registered/TestUser")
+    def test_delete_removes_from_list(
+        self, client: TestClient, populated_faces_db: str, auth_headers: dict[str, str]
+    ) -> None:
+        client.delete("/api/recognition/registered/TestUser", headers=auth_headers)
         data = client.get("/api/recognition/registered").json()
         assert "TestUser" not in data["names"]
 
-    def test_delete_nonexistent_returns_404(self, client: TestClient, tmp_faces_db: str) -> None:
-        resp = client.delete("/api/recognition/registered/NinguemAqui")
+    def test_delete_nonexistent_returns_404(
+        self, client: TestClient, tmp_faces_db: str, auth_headers: dict[str, str]
+    ) -> None:
+        resp = client.delete("/api/recognition/registered/NinguemAqui", headers=auth_headers)
         assert resp.status_code == 404
 
-    def test_delete_twice_returns_404(self, client: TestClient, populated_faces_db: str) -> None:
-        client.delete("/api/recognition/registered/TestUser")
-        resp = client.delete("/api/recognition/registered/TestUser")
+    def test_delete_twice_returns_404(
+        self, client: TestClient, populated_faces_db: str, auth_headers: dict[str, str]
+    ) -> None:
+        client.delete("/api/recognition/registered/TestUser", headers=auth_headers)
+        resp = client.delete("/api/recognition/registered/TestUser", headers=auth_headers)
         assert resp.status_code == 404
 
 
 class TestRegisterFace:
     def test_register_invalid_image_returns_400(
-        self, client: TestClient, tmp_faces_db: str
+        self, client: TestClient, tmp_faces_db: str, auth_headers: dict[str, str]
     ) -> None:
-        resp = client.post("/api/recognition/register", json={"image": "invalido!!!!", "name": "X"})
+        resp = client.post(
+            "/api/recognition/register",
+            json={"image": "invalido!!!!", "name": "X"},
+            headers=auth_headers,
+        )
         assert resp.status_code == 400
 
     def test_register_missing_name_returns_422(
-        self, client: TestClient, blank_image_b64: str, tmp_faces_db: str
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
     ) -> None:
-        resp = client.post("/api/recognition/register", json={"image": blank_image_b64})
+        resp = client.post(
+            "/api/recognition/register", json={"image": blank_image_b64}, headers=auth_headers
+        )
         assert resp.status_code == 422
 
     def test_register_blank_image_returns_422(
-        self, client: TestClient, blank_image_b64: str, tmp_faces_db: str
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
     ) -> None:
         resp = client.post(
-            "/api/recognition/register", json={"image": blank_image_b64, "name": "Fulano"}
+            "/api/recognition/register",
+            json={"image": blank_image_b64, "name": "Fulano"},
+            headers=auth_headers,
         )
         assert resp.status_code == 422
 
@@ -114,3 +138,81 @@ class TestRecognizeFace:
     ) -> None:
         resp = client.post("/api/recognition/recognize", json={})
         assert resp.status_code == 422
+
+
+class TestWriteAuth:
+    def test_register_without_key_returns_401(
+        self, client: TestClient, blank_image_b64: str, tmp_faces_db: str
+    ) -> None:
+        resp = client.post(
+            "/api/recognition/register", json={"image": blank_image_b64, "name": "Fulano"}
+        )
+        assert resp.status_code == 401
+
+    def test_register_wrong_key_returns_401(
+        self, client: TestClient, blank_image_b64: str, tmp_faces_db: str
+    ) -> None:
+        resp = client.post(
+            "/api/recognition/register",
+            json={"image": blank_image_b64, "name": "Fulano"},
+            headers={"X-API-Key": "chave-errada"},
+        )
+        assert resp.status_code == 401
+
+    def test_register_without_server_key_returns_503(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("FACEVISION_API_KEY")
+        resp = client.post(
+            "/api/recognition/register",
+            json={"image": blank_image_b64, "name": "Fulano"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 503
+
+    def test_delete_one_without_key_returns_401(
+        self, client: TestClient, populated_faces_db: str
+    ) -> None:
+        resp = client.delete("/api/recognition/registered/TestUser")
+        assert resp.status_code == 401
+        names = client.get("/api/recognition/registered").json()["names"]
+        assert "TestUser" in names
+
+    def test_delete_all_without_key_returns_401(
+        self, client: TestClient, populated_faces_db: str
+    ) -> None:
+        resp = client.delete("/api/recognition/registered")
+        assert resp.status_code == 401
+        assert client.get("/api/recognition/registered").json()["total"] == 1
+
+    def test_delete_all_with_key_returns_200(
+        self, client: TestClient, populated_faces_db: str, auth_headers: dict[str, str]
+    ) -> None:
+        resp = client.delete("/api/recognition/registered", headers=auth_headers)
+        assert resp.status_code == 200
+        assert client.get("/api/recognition/registered").json()["total"] == 0
+
+    def test_list_stays_open_without_key(self, client: TestClient, tmp_faces_db: str) -> None:
+        assert client.get("/api/recognition/registered").status_code == 200
+
+
+class TestRegisterDuplicate:
+    def test_duplicate_name_returns_409(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        populated_faces_db: str,
+        auth_headers: dict[str, str],
+    ) -> None:
+        resp = client.post(
+            "/api/recognition/register",
+            json={"image": blank_image_b64, "name": "TestUser"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 409
+        assert client.get("/api/recognition/registered").json()["total"] == 1

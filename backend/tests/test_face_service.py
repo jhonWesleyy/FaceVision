@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from services.face_service import decode_image, detect_faces_opencv, encode_image
+from services.face_service import (
+    MAX_IMAGE_PIXELS,
+    decode_image,
+    detect_faces_opencv,
+    encode_image,
+)
 from tests.conftest import img_to_b64, img_to_data_url, make_blank_image, make_face_image
 
 ImageBGR = NDArray[np.uint8]
@@ -107,3 +112,20 @@ class TestDetectFacesOpencv:
         faces, annotated = detect_faces_opencv(img)
         assert isinstance(faces, list)
         assert isinstance(annotated, np.ndarray)
+
+
+class TestDecodeImageResolutionLimit:
+    def test_max_pixels_is_full_hd(self) -> None:
+        assert MAX_IMAGE_PIXELS == 1920 * 1080
+
+    def test_accepts_exactly_full_hd(self) -> None:
+        result = decode_image(img_to_b64(make_blank_image(width=1920, height=1080)))
+        assert result.shape == (1080, 1920, 3)
+
+    def test_accepts_portrait_full_hd(self) -> None:
+        result = decode_image(img_to_b64(make_blank_image(width=1080, height=1920)))
+        assert result.shape == (1920, 1080, 3)
+
+    def test_rejects_above_limit(self) -> None:
+        with pytest.raises(ValueError, match="grande demais"):
+            decode_image(img_to_b64(make_blank_image(width=2000, height=1200)))

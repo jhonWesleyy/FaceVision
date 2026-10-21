@@ -98,8 +98,12 @@ _IMAGE_ENDPOINTS: list[tuple[str, dict[str, object]]] = [
 class TestPayloadLimits:
     @pytest.mark.parametrize(("path", "extra"), _IMAGE_ENDPOINTS)
     def test_oversized_image_returns_422(
-        self, client: TestClient, path: str, extra: dict[str, object]
+        self,
+        client: TestClient,
+        path: str,
+        extra: dict[str, object],
+        auth_headers: dict[str, str],
     ) -> None:
         payload = {"image": "A" * (MAX_IMAGE_B64_CHARS + 1), **extra}
-        resp = client.post(path, json=payload)
+        resp = client.post(path, json=payload, headers=auth_headers)
         assert resp.status_code == 422

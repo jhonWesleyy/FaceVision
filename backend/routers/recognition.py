@@ -5,7 +5,7 @@ from __future__ import annotations
 import cv2
 import face_recognition
 import numpy as np
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from models.schemas import (
     BoundingBox,
@@ -17,6 +17,7 @@ from models.schemas import (
     RegisterPayload,
     RegisterResult,
 )
+from services.auth import require_api_key
 from services.face_service import decode_image, encode_image
 from services.storage import FaceEncoding, load_known_faces, save_known_faces
 
@@ -27,9 +28,24 @@ _COLOR_KNOWN: tuple[int, int, int] = (0, 255, 100)
 _COLOR_UNKNOWN: tuple[int, int, int] = (0, 80, 255)
 
 
-@router.post("/register", response_model=RegisterResult, summary="Registrar rosto")
+@router.post(
+    "/register",
+    response_model=RegisterResult,
+    summary="Registrar rosto",
+    dependencies=[Depends(require_api_key)],
+)
 def register_face(payload: RegisterPayload) -> RegisterResult:
-    """Registra um novo rosto associado a um nome no banco de embeddings."""
+    """Registra um novo rosto associado a um nome no banco de embeddings.
+
+    Nome já cadastrado retorna 409: o rosto existente nunca é sobrescrito.
+    """
+    known = load_known_faces()
+    if payload.name in known:
+        raise HTTPException(
+            status_code=409,
+            detail=f"'{payload.name}' já está registrado. Remova antes de registrar de novo.",
+        )
+
     try:
         img = decode_image(payload.image)
     except ValueError as exc:
@@ -41,7 +57,6 @@ def register_face(payload: RegisterPayload) -> RegisterResult:
     if not encodings:
         raise HTTPException(status_code=422, detail="Nenhum rosto detectado na imagem.")
 
-    known = load_known_faces()
     known[payload.name] = encodings[0]
     save_known_faces(known)
 
@@ -133,6 +148,7 @@ def list_registered() -> RegisteredList:
     "/registered/{name}",
     response_model=DeleteResult,
     summary="Remover rosto registrado",
+    dependencies=[Depends(require_api_key)],
 )
 def delete_registered(name: str) -> DeleteResult:
     """Remove um rosto registrado pelo nome."""
@@ -147,7 +163,12 @@ def delete_registered(name: str) -> DeleteResult:
     return DeleteResult(success=True, message=f"'{name}' removido com sucesso.")
 
 
-@router.delete("/registered", response_model=DeleteResult, summary="Limpar todos os rostos")
+@router.delete(
+    "/registered",
+    response_model=DeleteResult,
+    summary="Limpar todos os rostos",
+    dependencies=[Depends(require_api_key)],
+)
 def clear_all_registered() -> DeleteResult:
     """Remove todos os rostos registrados."""
     save_known_faces({})

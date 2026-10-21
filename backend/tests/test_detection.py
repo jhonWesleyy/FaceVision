@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING
 
+from tests.conftest import img_to_b64, make_blank_image
+
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
@@ -68,3 +70,9 @@ class TestDetectionEndpoint:
     def test_detect_get_not_allowed(self, client: TestClient) -> None:
         resp = client.get("/api/detection/detect")
         assert resp.status_code == 405
+
+    def test_detect_image_above_pixel_limit_returns_400(self, client: TestClient) -> None:
+        big = img_to_b64(make_blank_image(width=2000, height=1200))
+        resp = client.post("/api/detection/detect", json={"image": big})
+        assert resp.status_code == 400
+        assert "grande demais" in resp.json()["detail"]

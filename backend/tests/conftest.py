@@ -88,6 +88,23 @@ def face_image_data_url() -> str:
     return img_to_data_url(make_face_image())
 
 
+# ── Chave de API ──────────────────────────────────────────────────────────────
+
+TEST_API_KEY = "chave-de-teste"
+
+
+@pytest.fixture(autouse=True)
+def _api_key_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Configura FACEVISION_API_KEY em todos os testes (os de 503 a removem)."""
+    monkeypatch.setenv("FACEVISION_API_KEY", TEST_API_KEY)
+
+
+@pytest.fixture
+def auth_headers() -> dict[str, str]:
+    """Header de autenticação válido para as rotas de escrita."""
+    return {"X-API-Key": TEST_API_KEY}
+
+
 # ── Banco de rostos temporário ────────────────────────────────────────────────
 
 
