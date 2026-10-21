@@ -2,13 +2,15 @@
 
 from pydantic import BaseModel, Field
 
-
 # ── Compartilhados ────────────────────────────────────────────────────────────
+
 
 class ImagePayload(BaseModel):
     """Payload base para endpoints que recebem imagem em Base64."""
 
-    image: str = Field(..., description="Imagem codificada em Base64 (com ou sem prefixo data URL).")
+    image: str = Field(
+        ..., description="Imagem codificada em Base64 (com ou sem prefixo data URL)."
+    )
 
 
 class BoundingBox(BaseModel):
@@ -21,6 +23,7 @@ class BoundingBox(BaseModel):
 
 
 # ── Detection ────────────────────────────────────────────────────────────────
+
 
 class FaceBox(BaseModel):
     """Rosto detectado com posição e confiança."""
@@ -42,6 +45,7 @@ class DetectionResult(BaseModel):
 
 
 # ── Recognition ──────────────────────────────────────────────────────────────
+
 
 class RegisterPayload(BaseModel):
     """Payload para registrar um novo rosto."""
@@ -97,6 +101,7 @@ class DeleteResult(BaseModel):
 
 # ── Tracking ─────────────────────────────────────────────────────────────────
 
+
 class LandmarkPoint(BaseModel):
     """Coordenada de um ponto facial."""
 
@@ -130,6 +135,7 @@ class TrackingResult(BaseModel):
 
 
 # ── Expressions ──────────────────────────────────────────────────────────────
+
 
 class ExpressionResult(BaseModel):
     """Expressão detectada em um rosto."""

@@ -57,8 +57,6 @@ select = [
     "TCH",  # flake8-type-checking
 ]
 ignore = [
-    "ANN101",  # self não precisa de tipo
-    "ANN102",  # cls não precisa de tipo
     "ANN401",  # permite Any quando necessário
 ]
 
@@ -83,10 +81,10 @@ no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 show_error_codes = true
-# Libs sem stubs completos — ignora erros de importação
+# Libs sem tipos (sem py.typed nem stubs) — ignora erros de importação.
+# O OpenCV 4.8+ já é tipado e não entra aqui.
 [[tool.mypy.overrides]]
 module = [
-    "cv2.*",
     "face_recognition.*",
     "dlib.*",
     "deepface.*",

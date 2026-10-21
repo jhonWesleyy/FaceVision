@@ -50,9 +50,7 @@ def save_known_faces(faces: dict[str, FaceEncoding], path: str | None = None) ->
     target = path or KNOWN_FACES_PATH
     _ensure_dir(target)
 
-    serializable: dict[str, list[float]] = {
-        name: enc.tolist() for name, enc in faces.items()
-    }
+    serializable: dict[str, list[float]] = {name: enc.tolist() for name, enc in faces.items()}
 
     with open(target, "w") as f:
         json.dump(serializable, f, ensure_ascii=False, indent=2)

@@ -43,12 +43,12 @@ def decode_image(b64_string: str) -> ImageBGR:
         raise ValueError(f"Base64 inválido: {exc}") from exc
 
     arr = np.frombuffer(raw_bytes, dtype=np.uint8)
-    img: ImageBGR | None = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
-    if img is None:
+    if decoded is None:
         raise ValueError("Não foi possível decodificar a imagem.")
 
-    return img
+    return np.asarray(decoded, dtype=np.uint8)
 
 
 def encode_image(img: ImageBGR, quality: int = 85) -> str:
@@ -76,7 +76,7 @@ def detect_faces_opencv(img: ImageBGR) -> tuple[list[FaceBox], ImageBGR]:
     Returns:
         Tupla (lista de FaceBox, imagem anotada BGR).
     """
-    gray: NDArray[np.uint8] = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gray = np.asarray(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), dtype=np.uint8)
     annotated: ImageBGR = img.copy()
 
     detections = _face_cascade.detectMultiScale(
@@ -130,7 +130,9 @@ def detect_faces_opencv(img: ImageBGR) -> tuple[list[FaceBox], ImageBGR]:
         confidence = max(confidence, 0.5)
 
         results.append(
-            FaceBox(x=int(x), y=int(y), width=int(w), height=int(h), confidence=round(confidence, 2))
+            FaceBox(
+                x=int(x), y=int(y), width=int(w), height=int(h), confidence=round(confidence, 2)
+            )
         )
 
     return results, annotated

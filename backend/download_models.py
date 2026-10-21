@@ -7,7 +7,6 @@ Execute uma vez antes de iniciar o servidor:
 from __future__ import annotations
 
 import bz2
-import os
 import sys
 import urllib.request
 from pathlib import Path

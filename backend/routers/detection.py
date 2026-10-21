@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 
-import cv2
 from fastapi import APIRouter, HTTPException
 
 from models.schemas import DetectionResult, ImagePayload

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+from typing import TYPE_CHECKING
 
-from fastapi.testclient import TestClient
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 
 class TestDetectionEndpoint:
@@ -29,11 +31,15 @@ class TestDetectionEndpoint:
         assert "processing_time_ms" in data
         assert "annotated_image" in data
 
-    def test_detect_processing_time_positive(self, client: TestClient, blank_image_b64: str) -> None:
+    def test_detect_processing_time_positive(
+        self, client: TestClient, blank_image_b64: str
+    ) -> None:
         data = client.post("/api/detection/detect", json={"image": blank_image_b64}).json()
         assert data["processing_time_ms"] > 0
 
-    def test_detect_annotated_is_valid_base64(self, client: TestClient, blank_image_b64: str) -> None:
+    def test_detect_annotated_is_valid_base64(
+        self, client: TestClient, blank_image_b64: str
+    ) -> None:
         data = client.post("/api/detection/detect", json={"image": blank_image_b64}).json()
         decoded = base64.b64decode(data["annotated_image"])
         assert len(decoded) > 0

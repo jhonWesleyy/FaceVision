@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
 
 import cv2
 import face_recognition
 import numpy as np
 from fastapi import APIRouter, HTTPException
-from numpy.typing import NDArray
 
-from models.schemas import BoundingBox, HeadPose, ImagePayload, LandmarkPoint, TrackedFace, TrackingResult
+from models.schemas import (
+    BoundingBox,
+    HeadPose,
+    ImagePayload,
+    LandmarkPoint,
+    TrackedFace,
+    TrackingResult,
+)
 from services.face_service import ImageBGR, decode_image, encode_image
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 router = APIRouter()
 
@@ -21,7 +31,7 @@ _PREDICTOR_PATH = os.path.join(
 )
 
 try:
-    import dlib as _dlib  # type: ignore[import-untyped]
+    import dlib as _dlib
 
     _detector = _dlib.get_frontal_face_detector()
     _predictor = _dlib.shape_predictor(_PREDICTOR_PATH)
@@ -32,12 +42,12 @@ except Exception:
 # Pontos 3D de referência do modelo facial canônico (para solvePnP)
 _MODEL_POINTS_3D: NDArray[np.float64] = np.array(
     [
-        (0.0, 0.0, 0.0),            # Ponta do nariz (30)
-        (0.0, -330.0, -65.0),       # Queixo (8)
-        (-225.0, 170.0, -135.0),    # Canto olho esquerdo (36)
-        (225.0, 170.0, -135.0),     # Canto olho direito (45)
-        (-150.0, -150.0, -125.0),   # Canto esquerdo da boca (48)
-        (150.0, -150.0, -125.0),    # Canto direito da boca (54)
+        (0.0, 0.0, 0.0),  # Ponta do nariz (30)
+        (0.0, -330.0, -65.0),  # Queixo (8)
+        (-225.0, 170.0, -135.0),  # Canto olho esquerdo (36)
+        (225.0, 170.0, -135.0),  # Canto olho direito (45)
+        (-150.0, -150.0, -125.0),  # Canto esquerdo da boca (48)
+        (150.0, -150.0, -125.0),  # Canto direito da boca (54)
     ],
     dtype=np.float64,
 )
@@ -58,7 +68,7 @@ def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose |
     image_points: NDArray[np.float64] = np.array(
         [
             (shape.part(30).x, shape.part(30).y),  # type: ignore[attr-defined]
-            (shape.part(8).x, shape.part(8).y),    # type: ignore[attr-defined]
+            (shape.part(8).x, shape.part(8).y),  # type: ignore[attr-defined]
             (shape.part(36).x, shape.part(36).y),  # type: ignore[attr-defined]
             (shape.part(45).x, shape.part(45).y),  # type: ignore[attr-defined]
             (shape.part(48).x, shape.part(48).y),  # type: ignore[attr-defined]
@@ -75,7 +85,10 @@ def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose |
     dist_coeffs: NDArray[np.float64] = np.zeros((4, 1), dtype=np.float64)
 
     success, rotation_vec, _ = cv2.solvePnP(
-        _MODEL_POINTS_3D, image_points, camera_matrix, dist_coeffs,
+        _MODEL_POINTS_3D,
+        image_points,
+        camera_matrix,
+        dist_coeffs,
         flags=cv2.SOLVEPNP_ITERATIVE,
     )
 
@@ -108,14 +121,29 @@ def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose |
     )
 
 
+def _draw_region(
+    annotated: ImageBGR,
+    pts: list[tuple[int, int]],
+    indices: range,
+    *,
+    closed: bool = False,
+) -> None:
+    """Liga os landmarks de uma região do rosto com linhas."""
+    region_pts = [pts[i] for i in indices]
+    for i in range(len(region_pts) - 1):
+        cv2.line(annotated, region_pts[i], region_pts[i + 1], (100, 220, 255), 1)
+    if closed and len(region_pts) > 1:
+        cv2.line(annotated, region_pts[-1], region_pts[0], (100, 220, 255), 1)
+
+
 def _track_with_dlib(img: ImageBGR) -> tuple[list[TrackedFace], ImageBGR]:
     """Detecta landmarks usando dlib (68 pontos) e estima pose."""
-    gray: NDArray[np.uint8] = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gray = np.asarray(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), dtype=np.uint8)
     annotated: ImageBGR = img.copy()
     faces: list[TrackedFace] = []
 
-    for det in _detector(gray, 1):  # type: ignore[misc]
-        shape = _predictor(gray, det)  # type: ignore[misc]
+    for det in _detector(gray, 1):
+        shape = _predictor(gray, det)
         pts: list[tuple[int, int]] = [(shape.part(i).x, shape.part(i).y) for i in range(68)]
 
         # Desenha landmarks
@@ -123,21 +151,14 @@ def _track_with_dlib(img: ImageBGR) -> tuple[list[TrackedFace], ImageBGR]:
             cv2.circle(annotated, (x, y), 2, (0, 255, 200), -1)
 
         # Conecta regiões
-        def draw_region(indices: list[int], *, closed: bool = False) -> None:
-            region_pts = [pts[i] for i in indices]
-            for i in range(len(region_pts) - 1):
-                cv2.line(annotated, region_pts[i], region_pts[i + 1], (100, 220, 255), 1)
-            if closed and len(region_pts) > 1:
-                cv2.line(annotated, region_pts[-1], region_pts[0], (100, 220, 255), 1)
-
-        draw_region(list(range(0, 17)))
-        draw_region(list(range(17, 22)))
-        draw_region(list(range(22, 27)))
-        draw_region(list(range(27, 36)))
-        draw_region(list(range(36, 42)), closed=True)
-        draw_region(list(range(42, 48)), closed=True)
-        draw_region(list(range(48, 61)), closed=True)
-        draw_region(list(range(61, 68)), closed=True)
+        _draw_region(annotated, pts, range(0, 17))
+        _draw_region(annotated, pts, range(17, 22))
+        _draw_region(annotated, pts, range(22, 27))
+        _draw_region(annotated, pts, range(27, 36))
+        _draw_region(annotated, pts, range(36, 42), closed=True)
+        _draw_region(annotated, pts, range(42, 48), closed=True)
+        _draw_region(annotated, pts, range(48, 61), closed=True)
+        _draw_region(annotated, pts, range(61, 68), closed=True)
 
         x1, y1, x2, y2 = det.left(), det.top(), det.right(), det.bottom()
         cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 200, 255), 2)
@@ -149,7 +170,9 @@ def _track_with_dlib(img: ImageBGR) -> tuple[list[TrackedFace], ImageBGR]:
                 f"{head_pose.direction} | "
                 f"P:{head_pose.pitch:.0f} Y:{head_pose.yaw:.0f} R:{head_pose.roll:.0f}"
             )
-            cv2.putText(annotated, label, (x1, y1 - 8), cv2.FONT_HERSHEY_DUPLEX, 0.45, (0, 200, 255), 1)
+            cv2.putText(
+                annotated, label, (x1, y1 - 8), cv2.FONT_HERSHEY_DUPLEX, 0.45, (0, 200, 255), 1
+            )
 
         faces.append(
             TrackedFace(
@@ -167,7 +190,7 @@ def _track_fallback(img: ImageBGR) -> tuple[list[TrackedFace], ImageBGR]:
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     annotated: ImageBGR = img.copy()
 
-    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)  # type: ignore[assignment]
+    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)
     faces: list[TrackedFace] = []
 
     for top, right, bottom, left in locations:

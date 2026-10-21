@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 import os
+import sys
 from pathlib import Path
 
 import cv2
@@ -24,6 +24,7 @@ ImageBGR = NDArray[np.uint8]
 
 # ── Cliente HTTP ──────────────────────────────────────────────────────────────
 
+
 @pytest.fixture(scope="session")
 def client() -> TestClient:
     """TestClient reutilizado em toda a sessão de testes."""
@@ -32,6 +33,7 @@ def client() -> TestClient:
 
 
 # ── Fábricas de imagem sintética ──────────────────────────────────────────────
+
 
 def make_blank_image(width: int = 320, height: int = 240) -> ImageBGR:
     """Cria imagem sólida cinza sem rosto."""
@@ -65,6 +67,7 @@ def img_to_data_url(img: ImageBGR) -> str:
 
 # ── Fixtures de imagem ────────────────────────────────────────────────────────
 
+
 @pytest.fixture
 def blank_image_b64() -> str:
     return img_to_b64(make_blank_image())
@@ -87,6 +90,7 @@ def face_image_data_url() -> str:
 
 # ── Banco de rostos temporário ────────────────────────────────────────────────
 
+
 @pytest.fixture
 def tmp_faces_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """Redireciona KNOWN_FACES_PATH para arquivo temporário isolado."""
@@ -96,6 +100,7 @@ def tmp_faces_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setattr(storage_module, "KNOWN_FACES_PATH", tmp_file)
 
     import routers.recognition as rec_module
+
     monkeypatch.setattr(rec_module, "KNOWN_FACES_PATH", tmp_file, raising=False)
 
     return tmp_file

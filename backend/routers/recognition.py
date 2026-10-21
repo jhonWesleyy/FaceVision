@@ -10,7 +10,6 @@ from fastapi import APIRouter, HTTPException
 from models.schemas import (
     BoundingBox,
     DeleteResult,
-    ImagePayload,
     RecognizedFace,
     RecognizePayload,
     RecognizeResult,
@@ -37,7 +36,7 @@ def register_face(payload: RegisterPayload) -> RegisterResult:
         raise HTTPException(status_code=400, detail=f"Imagem inválida: {exc}") from exc
 
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb)  # type: ignore[assignment]
+    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb)
 
     if not encodings:
         raise HTTPException(status_code=422, detail="Nenhum rosto detectado na imagem.")
@@ -63,8 +62,8 @@ def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
 
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
-    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)  # type: ignore[assignment]
-    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb, locations)  # type: ignore[assignment]
+    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)
+    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb, locations)
 
     known = load_known_faces()
     known_names = list(known.keys())
@@ -80,7 +79,7 @@ def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
         confidence = 0.0
 
         if known_encs:
-            distances: FaceEncoding = face_recognition.face_distance(known_encs, enc)  # type: ignore[assignment]
+            distances: FaceEncoding = face_recognition.face_distance(known_encs, enc)
             best_idx = int(np.argmin(distances))
             best_dist = float(distances[best_idx])
 
@@ -98,8 +97,13 @@ def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
 
         label = f"{name} ({confidence:.0%})" if name != "Desconhecido" else name
         cv2.putText(
-            annotated, label, (left + 4, bottom - 8),
-            cv2.FONT_HERSHEY_DUPLEX, 0.5, (255, 255, 255), 1,
+            annotated,
+            label,
+            (left + 4, bottom - 8),
+            cv2.FONT_HERSHEY_DUPLEX,
+            0.5,
+            (255, 255, 255),
+            1,
         )
 
         if name != "Desconhecido":

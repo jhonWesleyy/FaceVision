@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import cv2
 import face_recognition
 import numpy as np
 from fastapi import APIRouter, HTTPException
-from numpy.typing import NDArray
 
 from models.schemas import BoundingBox, ExpressionResult, ExpressionsResponse, ImagePayload
 from services.face_service import ImageBGR, decode_image, encode_image
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 router = APIRouter()
 
 # ── DeepFace opcional ─────────────────────────────────────────────────────────
 try:
-    from deepface import DeepFace as _DeepFace  # type: ignore[import-untyped]
+    from deepface import DeepFace as _DeepFace
 
     DEEPFACE_AVAILABLE = True
 except ImportError:
@@ -56,18 +60,15 @@ def _analyze_deepface(img: ImageBGR) -> list[ExpressionResult]:
     results: list[ExpressionResult] = []
 
     try:
-        analysis: list[dict[str, object]] = _DeepFace.analyze(  # type: ignore[misc]
+        analysis: list[dict[str, object]] = _DeepFace.analyze(
             img, actions=["emotion"], enforce_detection=False, silent=True
         )
         if not isinstance(analysis, list):
-            analysis = [analysis]  # type: ignore[list-item]
+            analysis = [analysis]
 
         for face_data in analysis:
             raw_emotions: dict[str, float] = face_data.get("emotion", {})  # type: ignore[assignment]
-            scores_pt = {
-                _LABELS_PT.get(k, k): round(v / 100.0, 3)
-                for k, v in raw_emotions.items()
-            }
+            scores_pt = {_LABELS_PT.get(k, k): round(v / 100.0, 3) for k, v in raw_emotions.items()}
             dominant_en: str = str(face_data.get("dominant_emotion", "neutral"))
             dominant = _LABELS_PT.get(dominant_en, "Neutro")
             confidence = scores_pt.get(dominant, 0.0)
@@ -89,7 +90,7 @@ def _analyze_deepface(img: ImageBGR) -> list[ExpressionResult]:
                     face_box=box,
                 )
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return results
@@ -107,9 +108,9 @@ def _analyze_heuristic(img: ImageBGR) -> list[ExpressionResult]:
         Lista de ExpressionResult com scores aproximados.
     """
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    gray: NDArray[np.uint8] = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gray = np.asarray(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), dtype=np.uint8)
 
-    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)  # type: ignore[assignment]
+    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)
     results: list[ExpressionResult] = []
 
     for top, right, bottom, left in locations:
@@ -158,8 +159,13 @@ def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
 
         label = f"{face.expression} {face.confidence:.0%}"
         cv2.putText(
-            annotated, label, (b.left + 4, b.bottom - 10),
-            cv2.FONT_HERSHEY_DUPLEX, 0.55, (255, 255, 255), 1,
+            annotated,
+            label,
+            (b.left + 4, b.bottom - 10),
+            cv2.FONT_HERSHEY_DUPLEX,
+            0.55,
+            (255, 255, 255),
+            1,
         )
 
     return annotated
