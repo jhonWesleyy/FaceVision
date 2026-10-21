@@ -470,7 +470,11 @@ facevision/
 
 ### Backend
 
-Nenhuma variável de ambiente obrigatória. O caminho do banco de embeddings (`data/known_faces.json`) e do modelo dlib (`models/shape_predictor_68_face_landmarks.dat`) são relativos ao diretório do projeto.
+| Variável | Padrão | Descrição |
+|----------|--------|-----------|
+| `ALLOWED_ORIGINS` | `http://localhost:5173` | Origens aceitas pelo CORS, separadas por vírgula. Ex.: `ALLOWED_ORIGINS="http://localhost:5173,https://abc123.ngrok-free.app" make run` |
+
+Nenhuma variável é obrigatória. O caminho do banco de embeddings (`data/known_faces.json`) e do modelo dlib (`models/shape_predictor_68_face_landmarks.dat`) são relativos ao diretório do projeto.
 
 ---
 

@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
+from main import parse_allowed_origins
+from models.schemas import MAX_IMAGE_B64_CHARS
+
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
@@ -49,3 +54,52 @@ class TestAppSetup:
             },
         )
         assert resp.status_code in (200, 204)
+        assert resp.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+    def test_cors_rejects_unknown_origin(self, client: TestClient) -> None:
+        resp = client.options(
+            "/api/detection/detect",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert "access-control-allow-origin" not in resp.headers
+
+
+class TestAllowedOrigins:
+    def test_default_when_unset(self) -> None:
+        assert parse_allowed_origins(None) == ["http://localhost:5173"]
+
+    def test_default_when_empty(self) -> None:
+        assert parse_allowed_origins("") == ["http://localhost:5173"]
+
+    def test_comma_separated(self) -> None:
+        raw = "http://localhost:5173,https://abc.ngrok-free.app"
+        assert parse_allowed_origins(raw) == [
+            "http://localhost:5173",
+            "https://abc.ngrok-free.app",
+        ]
+
+    def test_strips_spaces_and_drops_empty(self) -> None:
+        raw = " http://a.test , ,http://b.test, "
+        assert parse_allowed_origins(raw) == ["http://a.test", "http://b.test"]
+
+
+_IMAGE_ENDPOINTS: list[tuple[str, dict[str, object]]] = [
+    ("/api/detection/detect", {}),
+    ("/api/recognition/register", {"name": "Fulano"}),
+    ("/api/recognition/recognize", {}),
+    ("/api/tracking/landmarks", {}),
+    ("/api/expressions/analyze", {}),
+]
+
+
+class TestPayloadLimits:
+    @pytest.mark.parametrize(("path", "extra"), _IMAGE_ENDPOINTS)
+    def test_oversized_image_returns_422(
+        self, client: TestClient, path: str, extra: dict[str, object]
+    ) -> None:
+        payload = {"image": "A" * (MAX_IMAGE_B64_CHARS + 1), **extra}
+        resp = client.post(path, json=payload)
+        assert resp.status_code == 422

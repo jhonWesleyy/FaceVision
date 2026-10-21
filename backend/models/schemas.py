@@ -4,12 +4,17 @@ from pydantic import BaseModel, Field
 
 # ── Compartilhados ────────────────────────────────────────────────────────────
 
+# Limite do campo image (string Base64, com ou sem prefixo data URL): ~5 MB
+MAX_IMAGE_B64_CHARS = 5_000_000
+
 
 class ImagePayload(BaseModel):
     """Payload base para endpoints que recebem imagem em Base64."""
 
     image: str = Field(
-        ..., description="Imagem codificada em Base64 (com ou sem prefixo data URL)."
+        ...,
+        max_length=MAX_IMAGE_B64_CHARS,
+        description="Imagem codificada em Base64 (com ou sem prefixo data URL).",
     )
 
 
@@ -50,14 +55,14 @@ class DetectionResult(BaseModel):
 class RegisterPayload(BaseModel):
     """Payload para registrar um novo rosto."""
 
-    image: str = Field(..., description="Imagem em Base64.")
+    image: str = Field(..., max_length=MAX_IMAGE_B64_CHARS, description="Imagem em Base64.")
     name: str = Field(..., min_length=1, max_length=100, description="Nome da pessoa.")
 
 
 class RecognizePayload(BaseModel):
     """Payload para reconhecer rostos em uma imagem."""
 
-    image: str = Field(..., description="Imagem em Base64.")
+    image: str = Field(..., max_length=MAX_IMAGE_B64_CHARS, description="Imagem em Base64.")
     tolerance: float = Field(default=0.6, ge=0.1, le=1.0, description="Tolerância de comparação.")
 
 

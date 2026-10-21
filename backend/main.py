@@ -1,9 +1,20 @@
 """Aplicação principal do FaceVision Backend."""
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from routers import detection, expressions, recognition, tracking
+
+_DEFAULT_ORIGINS = "http://localhost:5173"
+
+
+def parse_allowed_origins(raw: str | None) -> list[str]:
+    """Converte ALLOWED_ORIGINS (separadas por vírgula) em lista, ignorando vazios."""
+    origins = [o.strip() for o in (raw or _DEFAULT_ORIGINS).split(",")]
+    return [o for o in origins if o]
+
 
 app = FastAPI(
     title="FaceVision API",
@@ -13,7 +24,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_origins=parse_allowed_origins(os.environ.get("ALLOWED_ORIGINS")),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
