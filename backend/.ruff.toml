@@ -1,3 +1,0 @@
-# Arquivo de conveniência — as configs principais estão em pyproject.toml [tool.ruff]
-# Este arquivo só é necessário se quiser rodar ruff fora do diretório do projeto.
-extend = "pyproject.toml"

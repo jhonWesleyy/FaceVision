@@ -1,15 +1,15 @@
 # ── FaceVision Backend — comandos de desenvolvimento ──────────────────────────
 # Requer: uv instalado (curl -LsSf https://astral.sh/uv/install.sh | sh)
 
-.PHONY: install dev run lint format typecheck test test-cov check models clean
+.PHONY: install install-full run lint format typecheck test test-cov check models clean
 
-# Instala todas as dependências (produção + dev)
+# Instala dependências de produção + grupo dev (sem deepface/TensorFlow)
 install:
-	uv sync --all-extras
+	uv sync
 
-# Instala apenas dependências de dev
-dev:
-	uv sync --extra dev
+# Instala também o extra de expressões (deepface + TensorFlow, pesado)
+install-full:
+	uv sync --extra expressions
 
 # Inicia o servidor de desenvolvimento
 run:
