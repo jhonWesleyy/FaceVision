@@ -8,7 +8,7 @@ import io
 import cv2
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from models.schemas import FaceBox
 
@@ -18,6 +18,9 @@ ImageBGR = NDArray[np.uint8]
 # Limite de resolução (proteção contra bomba de descompressão). Vale para o total de
 # pixels, então 1080x1920 (retrato) também é aceito.
 MAX_IMAGE_PIXELS = 1920 * 1080
+
+# Formatos aceitos do cliente (o frontend envia JPEG); menos parsers expostos
+_ALLOWED_FORMATS = ["JPEG", "PNG", "WEBP"]
 
 # Classificadores Haar Cascade do OpenCV
 _face_cascade = cv2.CascadeClassifier(
@@ -49,27 +52,22 @@ def decode_image(b64_string: str) -> ImageBGR:
     except Exception as exc:
         raise ValueError(f"Base64 inválido: {exc}") from exc
 
-    # Lê só o cabeçalho (Image.open é preguiçoso) para checar a resolução antes de
-    # alocar a imagem inteira. Não usamos OPENCV_IO_MAX_IMAGE_PIXELS porque o OpenCV
-    # só lê essa variável no primeiro `import cv2`, o que depende da ordem de imports.
+    # O Pillow faz tudo: lê só o cabeçalho (Image.open é preguiçoso), checa a resolução
+    # antes de alocar a imagem e só então decodifica. Usar o mesmo parser para checar e
+    # decodificar evita que um arquivo "poliglota" pareça pequeno para um parser e
+    # enorme para outro. Não usamos OPENCV_IO_MAX_IMAGE_PIXELS porque o OpenCV só lê
+    # essa variável no primeiro `import cv2`, o que depende da ordem de imports.
     try:
-        with Image.open(io.BytesIO(raw_bytes)) as probe:
-            width, height = probe.size
+        with Image.open(io.BytesIO(raw_bytes), formats=_ALLOWED_FORMATS) as probe:
+            _check_resolution(*probe.size)
+            # exif_transpose mantém o comportamento do antigo cv2.IMREAD_COLOR,
+            # que aplicava a orientação EXIF (fotos de celular).
+            rgb = ImageOps.exif_transpose(probe).convert("RGB")
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
-        raise ValueError("Formato de imagem não reconhecido.") from exc
+        raise ValueError("Formato de imagem não reconhecido ou arquivo corrompido.") from exc
 
-    _check_resolution(width, height)
-
-    arr = np.frombuffer(raw_bytes, dtype=np.uint8)
-    decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-
-    if decoded is None:
-        raise ValueError("Não foi possível decodificar a imagem.")
-
-    # Defesa extra: o OpenCV pode discordar do cabeçalho lido pelo Pillow.
-    _check_resolution(decoded.shape[1], decoded.shape[0])
-
-    return np.asarray(decoded, dtype=np.uint8)
+    # RGB → BGR (convenção do OpenCV), em memória contígua
+    return np.ascontiguousarray(np.asarray(rgb, dtype=np.uint8)[:, :, ::-1])
 
 
 def _check_resolution(width: int, height: int) -> None:

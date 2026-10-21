@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import io
+
 import numpy as np
 import pytest
 from numpy.typing import NDArray
+from PIL import Image
 
 from services.face_service import (
     MAX_IMAGE_PIXELS,
@@ -129,3 +133,33 @@ class TestDecodeImageResolutionLimit:
     def test_rejects_above_limit(self) -> None:
         with pytest.raises(ValueError, match="grande demais"):
             decode_image(img_to_b64(make_blank_image(width=2000, height=1200)))
+
+
+def _encode_with_pillow(img: Image.Image, fmt: str, **save_kwargs: object) -> str:
+    buf = io.BytesIO()
+    img.save(buf, format=fmt, **save_kwargs)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+class TestDecodeImageSingleParser:
+    def test_rejects_format_outside_allowlist(self) -> None:
+        bmp = _encode_with_pillow(Image.new("RGB", (64, 48), (10, 20, 30)), "BMP")
+        with pytest.raises(ValueError, match="Formato"):
+            decode_image(bmp)
+
+    @pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
+    def test_accepts_allowed_formats(self, fmt: str) -> None:
+        result = decode_image(_encode_with_pillow(Image.new("RGB", (64, 48)), fmt))
+        assert result.shape == (48, 64, 3)
+        assert result.dtype == np.uint8
+
+    def test_returns_bgr_channel_order(self) -> None:
+        red = _encode_with_pillow(Image.new("RGB", (8, 8), (255, 0, 0)), "PNG")
+        assert tuple(decode_image(red)[0, 0]) == (0, 0, 255)
+
+    def test_applies_exif_orientation(self) -> None:
+        img = Image.new("RGB", (320, 240))
+        exif = img.getexif()
+        exif[0x0112] = 6  # Orientation: girar 90° no sentido horário
+        result = decode_image(_encode_with_pillow(img, "JPEG", exif=exif))
+        assert result.shape == (320, 240, 3)
