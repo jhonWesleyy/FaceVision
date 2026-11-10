@@ -7,7 +7,7 @@ interface Props {
   canvasRef: React.RefObject<HTMLCanvasElement>;
   active: boolean;
   error: string | null;
-  annotatedImage?: string | null;
+  annotatedImage?: string | null | undefined;
   onStart: () => void;
   onStop: () => void;
 }

@@ -51,7 +51,9 @@ export default function App(): React.JSX.Element {
             <button
               key={tab.id}
               className={`nav-tab ${activeTab === tab.id ? "active" : ""}`}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                setActiveTab(tab.id);
+              }}
               type="button"
               aria-current={activeTab === tab.id ? "page" : undefined}
             >

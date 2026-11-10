@@ -4,11 +4,11 @@ import { useCamera } from "@/hooks/useCamera";
 
 describe("useCamera", () => {
   beforeEach(() => {
-    Object.defineProperty(global.navigator, "mediaDevices", {
+    Object.defineProperty(globalThis.navigator, "mediaDevices", {
       writable: true,
       value: {
         getUserMedia: vi.fn().mockResolvedValue({
-          getTracks: (): Array<{ stop: () => void }> => [{ stop: vi.fn() }],
+          getTracks: (): { stop: () => void }[] => [{ stop: vi.fn() }],
         }),
       },
     });
@@ -35,7 +35,7 @@ describe("useCamera", () => {
   });
 
   it("registra erro quando getUserMedia falha", async () => {
-    Object.defineProperty(global.navigator, "mediaDevices", {
+    Object.defineProperty(globalThis.navigator, "mediaDevices", {
       writable: true,
       value: {
         getUserMedia: vi.fn().mockRejectedValue(new Error("Permissão negada")),
@@ -54,6 +54,8 @@ describe("useCamera", () => {
 
   it("stop não lança erro quando câmera está inativa", () => {
     const { result } = renderHook(() => useCamera());
-    expect(() => result.current.stop()).not.toThrow();
+    expect(() => {
+      result.current.stop();
+    }).not.toThrow();
   });
 });

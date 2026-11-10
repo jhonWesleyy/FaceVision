@@ -1,6 +1,14 @@
 /**
  * Cliente HTTP tipado para a API do FaceVision.
  * Todos os métodos retornam Promises com os tipos corretos do backend.
+ *
+ * Por padrão as chamadas são relativas (`/api/...`, `/health`) e passam pelo proxy do Vite,
+ * o que permite usar um único túnel Ngrok. `VITE_API_URL` só é necessário quando o backend
+ * está em outro host.
+ *
+ * A chave de API (`FACEVISION_API_KEY` do backend) é digitada pela pessoa na interface e
+ * guardada apenas em `sessionStorage`. Ela nunca vem de `VITE_*` (ficaria pública no bundle)
+ * e só é enviada, no header `X-API-Key`, nas rotas de escrita.
  */
 
 import type {
@@ -14,46 +22,136 @@ import type {
   TrackingResult,
 } from "@/types/api";
 
-const BASE_URL = import.meta.env["VITE_API_URL"] ?? "http://localhost:8000";
+const BASE_URL = import.meta.env.VITE_API_URL ?? "";
 
-// ── Helpers internos ──────────────────────────────────────────────────────────
+/** Nome do header de autenticação esperado pelo backend. */
+export const API_KEY_HEADER = "X-API-Key";
 
-interface ApiError {
-  detail: string;
+const STORAGE_KEY = "facevision.apiKey";
+
+// ── Chave de API (sessionStorage) ─────────────────────────────────────────────
+
+/** Lê a chave salva na sessão, ou `null` se não houver (ou se o storage estiver bloqueado). */
+export function getApiKey(): string | null {
+  try {
+    const value = sessionStorage.getItem(STORAGE_KEY);
+    return value === null || value === "" ? null : value;
+  } catch {
+    return null;
+  }
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+/** Salva a chave na sessão. Valor vazio (após `trim`) remove a chave. */
+export function setApiKey(key: string): void {
+  const value = key.trim();
+  if (value === "") {
+    clearApiKey();
+    return;
+  }
+  try {
+    sessionStorage.setItem(STORAGE_KEY, value);
+  } catch {
+    // Storage indisponível (ex.: modo privado restrito): a chave simplesmente não persiste.
+  }
+}
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Erro desconhecido" })) as ApiError;
-    throw new Error(err.detail ?? `HTTP ${res.status}`);
+/** Remove a chave da sessão. */
+export function clearApiKey(): void {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Nada a remover se o storage estiver indisponível.
+  }
+}
+
+/** Indica se há uma chave configurada nesta sessão. */
+export function hasApiKey(): boolean {
+  return getApiKey() !== null;
+}
+
+// ── Erros ─────────────────────────────────────────────────────────────────────
+
+/** Status usado quando a requisição nem chega a ser enviada (ex.: chave ausente). */
+export const STATUS_NOT_SENT = 0;
+
+/** Erro de uma chamada à API, com o status HTTP e uma mensagem pronta para a interface. */
+export class ApiRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.status = status;
+  }
+}
+
+const MISSING_KEY_MESSAGE = "Configure a chave de API antes de cadastrar ou remover rostos.";
+
+/** Monta a mensagem exibida para cada status relevante. */
+function messageFor(status: number, detail: string | null): string {
+  switch (status) {
+    case 401:
+      return "Chave de API ausente ou inválida. Configure a chave correta e tente novamente.";
+    case 409:
+      return (
+        detail ?? "Nome já cadastrado. Remova o registro existente antes de cadastrar de novo."
+      );
+    case 503:
+      return "Escrita desativada no servidor: FACEVISION_API_KEY não está configurada no backend.";
+    default:
+      return detail ?? `HTTP ${String(status)}`;
+  }
+}
+
+/** Extrai `detail` (string) do corpo de erro, sem confiar no formato. */
+async function readDetail(res: Response): Promise<string | null> {
+  try {
+    const body: unknown = await res.json();
+    if (typeof body === "object" && body !== null && "detail" in body) {
+      const { detail } = body;
+      return typeof detail === "string" && detail !== "" ? detail : null;
+    }
+  } catch {
+    // Corpo vazio ou não-JSON: fica só o status.
+  }
+  return null;
+}
+
+// ── Requisição ────────────────────────────────────────────────────────────────
+
+type Method = "GET" | "POST" | "DELETE";
+
+interface RequestOptions {
+  body?: unknown;
+  /** Rota de escrita protegida: exige chave e envia `X-API-Key`. */
+  auth?: boolean;
+}
+
+async function request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
+  const headers = new Headers();
+
+  if (options.auth === true) {
+    const key = getApiKey();
+    if (key === null) {
+      throw new ApiRequestError(STATUS_NOT_SENT, MISSING_KEY_MESSAGE);
+    }
+    headers.set(API_KEY_HEADER, key);
   }
 
-  return res.json() as Promise<T>;
-}
-
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`);
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Erro desconhecido" })) as ApiError;
-    throw new Error(err.detail ?? `HTTP ${res.status}`);
+  const init: RequestInit = { method, headers };
+  if (options.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+    init.body = JSON.stringify(options.body);
   }
 
-  return res.json() as Promise<T>;
-}
-
-async function del<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, { method: "DELETE" });
+  const res = await fetch(`${BASE_URL}${path}`, init);
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Erro desconhecido" })) as ApiError;
-    throw new Error(err.detail ?? `HTTP ${res.status}`);
+    if (options.auth === true && res.status === 401) {
+      // Chave recusada pelo servidor: descarta para a pessoa informar outra.
+      clearApiKey();
+    }
+    throw new ApiRequestError(res.status, messageFor(res.status, await readDetail(res)));
   }
 
   return res.json() as Promise<T>;
@@ -63,37 +161,44 @@ async function del<T>(path: string): Promise<T> {
 
 export const api = {
   /** Verifica se o servidor está ativo. */
-  health: (): Promise<HealthResponse> => get<HealthResponse>("/health"),
+  health: (): Promise<HealthResponse> => request<HealthResponse>("GET", "/health"),
 
   // Detection
   /** Detecta rostos na imagem e retorna bounding boxes anotados. */
   detectFaces: (image: string): Promise<DetectionResult> =>
-    post<DetectionResult>("/api/detection/detect", { image }),
+    request<DetectionResult>("POST", "/api/detection/detect", { body: { image } }),
 
   // Recognition
-  /** Registra um novo rosto associado a um nome. */
+  /** Registra um novo rosto associado a um nome (exige chave de API). */
   registerFace: (image: string, name: string): Promise<RegisterResult> =>
-    post<RegisterResult>("/api/recognition/register", { image, name }),
+    request<RegisterResult>("POST", "/api/recognition/register", {
+      body: { image, name },
+      auth: true,
+    }),
 
   /** Reconhece rostos na imagem comparando com o banco. */
   recognizeFaces: (image: string, tolerance = 0.6): Promise<RecognizeResult> =>
-    post<RecognizeResult>("/api/recognition/recognize", { image, tolerance }),
+    request<RecognizeResult>("POST", "/api/recognition/recognize", {
+      body: { image, tolerance },
+    }),
 
   /** Lista todos os rostos registrados. */
   listRegistered: (): Promise<RegisteredList> =>
-    get<RegisteredList>("/api/recognition/registered"),
+    request<RegisteredList>("GET", "/api/recognition/registered"),
 
-  /** Remove um rosto registrado pelo nome. */
+  /** Remove um rosto registrado pelo nome (exige chave de API). */
   deleteRegistered: (name: string): Promise<DeleteResult> =>
-    del<DeleteResult>(`/api/recognition/registered/${encodeURIComponent(name)}`),
+    request<DeleteResult>("DELETE", `/api/recognition/registered/${encodeURIComponent(name)}`, {
+      auth: true,
+    }),
 
   // Tracking
   /** Detecta 68 landmarks faciais e estima pose da cabeça. */
   getLandmarks: (image: string): Promise<TrackingResult> =>
-    post<TrackingResult>("/api/tracking/landmarks", { image }),
+    request<TrackingResult>("POST", "/api/tracking/landmarks", { body: { image } }),
 
   // Expressions
   /** Analisa expressões faciais e classifica em 7 categorias. */
   analyzeExpressions: (image: string): Promise<ExpressionsResponse> =>
-    post<ExpressionsResponse>("/api/expressions/analyze", { image }),
+    request<ExpressionsResponse>("POST", "/api/expressions/analyze", { body: { image } }),
 } as const;

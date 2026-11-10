@@ -71,7 +71,9 @@ export function TrackingPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => setAutoMode((v) => !v)}
+            onClick={() => {
+              setAutoMode((v) => !v);
+            }}
             disabled={!active}
             type="button"
           >
@@ -107,9 +109,7 @@ export function TrackingPage(): React.JSX.Element {
 
               {face.head_pose && (
                 <div className="pose-display">
-                  <div className="pose-emoji">
-                    {POSE_EMOJI[face.head_pose.direction] ?? "🙂"}
-                  </div>
+                  <div className="pose-emoji">{POSE_EMOJI[face.head_pose.direction] ?? "🙂"}</div>
                   <div>
                     <div className="pose-label">{face.head_pose.direction}</div>
                     <div className="pose-angles">

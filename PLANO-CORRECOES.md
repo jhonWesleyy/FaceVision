@@ -117,17 +117,32 @@ mostrar mensagens claras para 401 e 409.
 
 ---
 
+## Etapa 4B — Frontend: Vite 7 / Vitest 4
+
+Motivo: o Vite 5.4 com rollup 4.64 gera erro de tipos (`Plugin.load`) sob `exactOptionalPropertyTypes`
+e o audit acusava vulnerabilidades. O override do rollup 4.56 foi descartado (advisory high de path
+traversal, <4.59). Vite 8 / Vitest 5 descartados: o jest-dom (até 7.0.1) dá 3 erros de tsc com Vitest 5.
+
+- [x] devDeps: `vite ^7.3.7`, `vitest ^4.1.12`, `@vitest/coverage-v8 ^4.1.12`,
+  `@vitejs/plugin-react ^5.2.0`; lockfile regenerado.
+
+**Aceite:** `vite build` OK e sem regressão de testes. `npm audit`: restam 7 moderate do
+`minimatch` via `typescript-eslint` ≤8.72.2 (advisory publicado depois da proposta; sem versão
+estável corrigida — ver pendências no `PLANO-IMPLEMENTACAO.md`).
+
+---
+
 ## Etapa 5 — Frontend: tsc, ESLint e Vitest limpos
 
 Hoje: ~20 erros de tsc, 40 de ESLint, 5 testes falhando (31/36).
 
-- [ ] `CameraFeed`: com `exactOptionalPropertyTypes`, `annotatedImage` precisa aceitar `undefined`
+- [x] `CameraFeed`: com `exactOptionalPropertyTypes`, `annotatedImage` precisa aceitar `undefined`
   (`annotatedImage?: string | null | undefined`) — erro nas 4 páginas.
-- [ ] Testes: trocar `global` por `globalThis`.
-- [ ] `useCamera.stop()`: não usar `instanceof MediaStream` (não existe no jsdom); checar se
+- [x] Testes: trocar `global` por `globalThis`.
+- [x] `useCamera.stop()`: não usar `instanceof MediaStream` (não existe no jsdom); checar se
   `srcObject` tem `getTracks`. Isso corrige os 5 testes do `useCamera`.
-- [ ] Corrigir os 40 erros de ESLint (`npm run lint:fix` + manual) sem desativar regras.
-- [ ] Parte frontend da Etapa 3B: `X-API-Key` nas rotas de escrita (chave digitada pelo usuário,
+- [x] Corrigir os 40 erros de ESLint (`npm run lint:fix` + manual) sem desativar regras.
+- [x] Parte frontend da Etapa 3B: `X-API-Key` nas rotas de escrita (chave digitada pelo usuário,
   em `sessionStorage`, nunca em `VITE_*`) e mensagens para 401/409, com testes.
 
 **Aceite:** `npm run check` e `npm run build` passam.
@@ -139,14 +154,15 @@ Hoje: ~20 erros de tsc, 40 de ESLint, 5 testes falhando (31/36).
 Problemas: o CORS do backend só aceita localhost e o Vite 5.4.21 bloqueia hosts desconhecidos.
 Solução mais simples: **um único túnel**, no frontend, com o Vite fazendo proxy para a API.
 
-- [ ] `src/services/api.ts`: `BASE_URL` padrão vazio (`""`) → chamadas relativas a `/api` e `/health`.
-- [ ] `vite.config.ts`: proxy para `/api` **e** `/health` → `http://localhost:8000`;
+- [x] `src/services/api.ts`: `BASE_URL` padrão vazio (`""`) → chamadas relativas a `/api` e `/health`.
+- [x] `vite.config.ts`: proxy para `/api` **e** `/health` → `http://localhost:8000`;
   `server.allowedHosts: [".ngrok-free.app", ".ngrok.app"]`.
-- [ ] `.env.example`: explicar que `VITE_API_URL` só é necessário se o backend estiver em outro host.
-- [ ] README: atualizar a seção "Acesso pelo celular" para o fluxo com um único túnel (`ngrok http 5173`).
+- [x] `.env.example`: explicar que `VITE_API_URL` só é necessário se o backend estiver em outro host.
+- [x] README: atualizar a seção "Acesso pelo celular" para o fluxo com um único túnel (`ngrok http 5173`).
 
 **Aceite:** com backend e frontend rodando e `ngrok http 5173`, a URL HTTPS abre no celular,
-a câmera liga e a detecção retorna resultado.
+a câmera liga e a detecção retorna resultado. *(Código feito na Sessão 1 do `PLANO-IMPLEMENTACAO.md`;
+teste manual no celular ainda pendente.)*
 
 ---
 

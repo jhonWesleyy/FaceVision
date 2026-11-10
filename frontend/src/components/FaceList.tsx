@@ -3,16 +3,19 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/services/api";
+import { ApiRequestError, api } from "@/services/api";
 
 interface Props {
   refreshTrigger: number;
+  /** Chamado quando o estado da chave pode ter mudado (ex.: 401 a descarta). */
+  onAuthChange?: () => void;
 }
 
-export function FaceList({ refreshTrigger }: Props): React.JSX.Element {
+export function FaceList({ refreshTrigger, onAuthChange }: Props): React.JSX.Element {
   const [faces, setFaces] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -32,11 +35,13 @@ export function FaceList({ refreshTrigger }: Props): React.JSX.Element {
 
   const handleDelete = async (name: string): Promise<void> => {
     setDeleting(name);
+    setError(null);
     try {
       await api.deleteRegistered(name);
       setFaces((prev) => prev.filter((n) => n !== name));
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao remover.");
+      setError(err instanceof Error ? err.message : "Erro ao remover.");
+      if (err instanceof ApiRequestError && err.status === 401) onAuthChange?.();
     } finally {
       setDeleting(null);
     }
@@ -52,6 +57,12 @@ export function FaceList({ refreshTrigger }: Props): React.JSX.Element {
         <span className="face-list-title">Rostos Registrados</span>
         <span className="badge">{faces.length}</span>
       </div>
+
+      {error && (
+        <p className="field-error face-list-error" role="alert">
+          {error}
+        </p>
+      )}
 
       {faces.length === 0 ? (
         <p className="face-list-empty">Nenhum rosto registrado ainda.</p>

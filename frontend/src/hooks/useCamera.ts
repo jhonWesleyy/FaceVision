@@ -43,9 +43,11 @@ export function useCamera(): UseCameraReturn {
 
   const stop = useCallback((): void => {
     const video = videoRef.current;
+    const source = video?.srcObject;
 
-    if (video?.srcObject instanceof MediaStream) {
-      video.srcObject.getTracks().forEach((track) => {
+    // Sem `instanceof MediaStream`: a classe não existe em todos os ambientes (ex.: jsdom).
+    if (video && source && "getTracks" in source) {
+      source.getTracks().forEach((track) => {
         track.stop();
       });
       video.srcObject = null;

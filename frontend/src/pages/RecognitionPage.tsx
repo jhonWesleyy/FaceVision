@@ -3,13 +3,14 @@
  */
 
 import { useState } from "react";
+import { ApiKeyField } from "@/components/ApiKeyField";
 import { CameraFeed } from "@/components/CameraFeed";
 import { FaceList } from "@/components/FaceList";
 import { RegisterModal } from "@/components/RegisterModal";
 import { ResultPanel } from "@/components/ResultPanel";
 import { useCamera } from "@/hooks/useCamera";
 import { useInterval } from "@/hooks/useInterval";
-import { api } from "@/services/api";
+import { api, hasApiKey } from "@/services/api";
 import type { RecognizeResult } from "@/types/api";
 
 export function RecognitionPage(): React.JSX.Element {
@@ -22,6 +23,12 @@ export function RecognitionPage(): React.JSX.Element {
   const [lastCapture, setLastCapture] = useState<string | null>(null);
   const [refreshList, setRefreshList] = useState(0);
   const [tolerance, setTolerance] = useState(0.6);
+  const [keyConfigured, setKeyConfigured] = useState(hasApiKey);
+
+  /** Relê a sessão: um 401 descarta a chave salva. */
+  const refreshKeyState = (): void => {
+    setKeyConfigured(hasApiKey());
+  };
 
   const analyze = async (): Promise<void> => {
     const img = capture();
@@ -59,8 +66,13 @@ export function RecognitionPage(): React.JSX.Element {
       {showModal && (
         <RegisterModal
           capturedImage={lastCapture}
-          onClose={() => setShowModal(false)}
-          onSuccess={() => setRefreshList((v) => v + 1)}
+          onClose={() => {
+            setShowModal(false);
+          }}
+          onSuccess={() => {
+            setRefreshList((v) => v + 1);
+          }}
+          onAuthChange={refreshKeyState}
         />
       )}
 
@@ -97,7 +109,9 @@ export function RecognitionPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => setAutoMode((v) => !v)}
+            onClick={() => {
+              setAutoMode((v) => !v);
+            }}
             disabled={!active}
             type="button"
           >
@@ -116,7 +130,9 @@ export function RecognitionPage(): React.JSX.Element {
             max="0.9"
             step="0.05"
             value={tolerance}
-            onChange={(e) => setTolerance(parseFloat(e.target.value))}
+            onChange={(e) => {
+              setTolerance(parseFloat(e.target.value));
+            }}
           />
           <span className="hint">Menor = mais restrito</span>
         </div>
@@ -145,7 +161,7 @@ export function RecognitionPage(): React.JSX.Element {
                   <div className="confidence-bar green">
                     <div
                       className="confidence-fill"
-                      style={{ width: `${face.confidence * 100}%` }}
+                      style={{ width: `${String(face.confidence * 100)}%` }}
                     />
                     <span>{(face.confidence * 100).toFixed(0)}%</span>
                   </div>
@@ -160,12 +176,14 @@ export function RecognitionPage(): React.JSX.Element {
             </div>
           )}
 
-          {result && result.recognized.length === 0 && result.unknown_count === 0 && (
+          {result?.recognized.length === 0 && result.unknown_count === 0 && (
             <p className="no-result">Nenhum rosto encontrado.</p>
           )}
         </ResultPanel>
 
-        <FaceList refreshTrigger={refreshList} />
+        <ApiKeyField configured={keyConfigured} onChange={setKeyConfigured} />
+
+        <FaceList refreshTrigger={refreshList} onAuthChange={refreshKeyState} />
       </div>
     </div>
   );

@@ -62,6 +62,9 @@ O projeto foi construído com foco em:
 Celular / Navegador (React + TypeScript)
         │  HTTPS (Ngrok) ou HTTP local
         ▼
+Vite dev server :5173 (proxy de /api e /health)
+        │  HTTP local (127.0.0.1)
+        ▼
 Backend FastAPI (Python 3.11+)
   ├── /api/detection   → OpenCV Haar Cascade
   ├── /api/recognition → face_recognition + dlib embeddings
@@ -171,7 +174,7 @@ uv run python download_models.py
 cd frontend
 
 npm install
-cp .env.example .env
+# opcional: cp .env.example .env (só se o backend estiver em outro host)
 ```
 
 ---
@@ -183,7 +186,7 @@ Abra **3 terminais** — um para cada processo:
 **Terminal 1 — Backend:**
 ```bash
 cd backend
-uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+make run      # uvicorn em 127.0.0.1:8000 (carrega backend/.env se existir)
 ```
 
 **Terminal 2 — Frontend:**
@@ -194,7 +197,7 @@ npm run dev -- --host
 
 **Terminal 3 — Ngrok (opcional, para acesso externo):**
 ```bash
-ngrok start --all
+ngrok http 5173
 ```
 
 | Acesso | URL |
@@ -215,29 +218,31 @@ make check    # lint + tipos + testes
 
 ## Acesso pelo celular
 
-Câmeras em navegadores móveis **exigem HTTPS**. Use o Ngrok:
+Câmeras em navegadores móveis **exigem HTTPS**. Use o Ngrok com **um único túnel**, apontado
+para o frontend. O Vite serve a interface e repassa `/api` e `/health` para o backend local,
+então o backend nunca fica exposto diretamente (ele escuta só em `127.0.0.1`).
 
-1. Configure `~/.config/ngrok/ngrok.yml`:
-```yaml
-version: "2"
-authtoken: SEU_TOKEN
-tunnels:
-  frontend:
-    addr: 5173
-    proto: http
-  backend:
-    addr: 8000
-    proto: http
-```
+1. Rode o backend (`make run`) e o frontend (`npm run dev -- --host`).
+2. Inicie o túnel: `ngrok http 5173`.
+3. Abra no celular a URL HTTPS mostrada pelo Ngrok (ex.: `https://abc123.ngrok-free.app`).
 
-2. Inicie: `ngrok start --all`
+Não é preciso mudar o `frontend/.env` nem o `ALLOWED_ORIGINS`: as chamadas são relativas
+e passam pelo mesmo host da página. O Vite aceita apenas `localhost` e subdomínios
+`.ngrok-free.app` / `.ngrok.app` (`server.allowedHosts` em `vite.config.ts`).
 
-3. Atualize `frontend/.env` com a URL HTTPS do backend:
-```env
-VITE_API_URL=https://xyz456.ngrok-free.app
-```
+### Chave de API na interface
 
-4. Reinicie o frontend e acesse a URL HTTPS do frontend no celular.
+Cadastrar e remover rostos exige a `FACEVISION_API_KEY` configurada no backend
+(veja [Variáveis de ambiente](#variáveis-de-ambiente)). Na página **Reconhecimento**, informe a
+mesma chave no campo **Chave de API**:
+
+- ela fica só no `sessionStorage` da aba (some ao fechar a aba) e não é exibida depois de salva;
+- é enviada apenas no header `X-API-Key` do cadastro e da remoção, nunca em URL, leitura ou
+  reconhecimento; o proxy do Vite repassa o header ao backend;
+- se o servidor recusar a chave (401), ela é apagada e a interface pede outra;
+- 409 indica nome já cadastrado; 503 indica que o servidor está sem `FACEVISION_API_KEY`.
+
+> Nunca coloque a chave em `VITE_*`: essas variáveis vão para o bundle público.
 
 ---
 
@@ -466,7 +471,7 @@ facevision/
 
 | Variável | Padrão | Descrição |
 |----------|--------|-----------|
-| `VITE_API_URL` | `http://localhost:8000` | URL base do backend. Use URL HTTPS do Ngrok para acesso externo. |
+| `VITE_API_URL` | vazio (chamadas relativas via proxy do Vite) | URL base do backend. Só é necessária se o backend estiver em outro host; para Ngrok, deixe vazia. |
 
 ### Backend
 

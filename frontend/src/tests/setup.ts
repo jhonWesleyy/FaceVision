@@ -1,15 +1,15 @@
-import "@testing-library/jest-dom";
+import "@testing-library/jest-dom/vitest";
 import { vi } from "vitest";
 
 // Mock da API de câmera (não existe no jsdom)
-Object.defineProperty(global.navigator, "mediaDevices", {
+Object.defineProperty(globalThis.navigator, "mediaDevices", {
   writable: true,
   value: {
     getUserMedia: vi.fn().mockResolvedValue({
-      getTracks: (): Array<{ stop: () => void }> => [{ stop: vi.fn() }],
+      getTracks: (): { stop: () => void }[] => [{ stop: vi.fn() }],
     }),
   },
 });
 
 // Mock do fetch global
-global.fetch = vi.fn();
+globalThis.fetch = vi.fn();

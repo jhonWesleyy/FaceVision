@@ -453,6 +453,16 @@ button { cursor: pointer; font-family: var(--font-ui); letter-spacing: 0.05em; }
 .field input:focus { border-color: var(--accent); }
 .field-error { font-size: 12px; color: var(--danger); }
 
+/* ── Chave de API ── */
+.api-key {
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 10px 14px;
+}
+.api-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.api-key-row input { flex: 1 1 160px; min-width: 0; }
+.api-key-status { flex: 1; font-size: 12px; font-family: var(--font-mono); color: var(--success); }
+.face-list-error { padding: 8px 16px; border-bottom: 1px solid var(--border); }
+
 /* ── Info box ── */
 .info-box {
   background: rgba(0,145,255,0.08); border: 1px solid rgba(0,145,255,0.2);

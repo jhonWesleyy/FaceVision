@@ -83,7 +83,9 @@ export function ExpressionsPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => setAutoMode((v) => !v)}
+            onClick={() => {
+              setAutoMode((v) => !v);
+            }}
             disabled={!active}
             type="button"
           >
@@ -132,7 +134,7 @@ export function ExpressionsPage(): React.JSX.Element {
                         <div
                           className="expr-bar-fill"
                           style={{
-                            width: `${score * 100}%`,
+                            width: `${String(score * 100)}%`,
                             background: EXPRESSION_COLOR[expr] ?? "#666",
                           }}
                         />

@@ -65,7 +65,9 @@ export function DetectionPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => setAutoMode((v) => !v)}
+            onClick={() => {
+              setAutoMode((v) => !v);
+            }}
             disabled={!active}
             type="button"
           >
@@ -83,7 +85,7 @@ export function DetectionPage(): React.JSX.Element {
             result
               ? [
                   { label: "Rostos", value: result.face_count },
-                  { label: "Tempo", value: `${result.processing_time_ms}ms` },
+                  { label: "Tempo", value: `${String(result.processing_time_ms)}ms` },
                 ]
               : []
           }
@@ -107,7 +109,7 @@ export function DetectionPage(): React.JSX.Element {
                   <div className="confidence-bar">
                     <div
                       className="confidence-fill"
-                      style={{ width: `${face.confidence * 100}%` }}
+                      style={{ width: `${String(face.confidence * 100)}%` }}
                     />
                     <span>{(face.confidence * 100).toFixed(0)}%</span>
                   </div>

@@ -3,18 +3,26 @@
  */
 
 import { useState } from "react";
-import { api } from "@/services/api";
+import { ApiRequestError, api, hasApiKey } from "@/services/api";
 
 interface Props {
   capturedImage: string | null;
   onClose: () => void;
   onSuccess: (name: string) => void;
+  /** Chamado quando o estado da chave pode ter mudado (ex.: 401 a descarta). */
+  onAuthChange?: () => void;
 }
 
-export function RegisterModal({ capturedImage, onClose, onSuccess }: Props): React.JSX.Element {
+export function RegisterModal({
+  capturedImage,
+  onClose,
+  onSuccess,
+  onAuthChange,
+}: Props): React.JSX.Element {
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyMissing] = useState(() => !hasApiKey());
 
   const handleRegister = async (): Promise<void> => {
     if (!name.trim()) {
@@ -35,6 +43,7 @@ export function RegisterModal({ capturedImage, onClose, onSuccess }: Props): Rea
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao registrar.");
+      if (err instanceof ApiRequestError && err.status === 401) onAuthChange?.();
     } finally {
       setLoading(false);
     }
@@ -48,7 +57,9 @@ export function RegisterModal({ capturedImage, onClose, onSuccess }: Props): Rea
     <div className="modal-backdrop" onClick={onClose} role="presentation">
       <div
         className="modal"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+        }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
@@ -73,12 +84,25 @@ export function RegisterModal({ capturedImage, onClose, onSuccess }: Props): Rea
               type="text"
               placeholder="Ex: João Silva"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+              }}
               onKeyDown={handleKeyDown}
             />
           </div>
 
-          {error && <p className="field-error">{error}</p>}
+          {keyMissing && (
+            <p className="info-box">
+              Configure a chave de API (campo &quot;Chave de API&quot; na página) antes de
+              cadastrar.
+            </p>
+          )}
+
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
         </div>
 
         <div className="modal-footer">
