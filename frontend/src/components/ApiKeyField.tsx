@@ -80,7 +80,8 @@ export function ApiKeyField({ configured, onChange }: Props): React.JSX.Element 
           </div>
           {!configured && (
             <span className="hint">
-              Necessária para cadastrar ou remover rostos. Fica só nesta aba (sessionStorage).
+              Necessária para listar, reconhecer, cadastrar ou remover rostos. Fica só nesta aba
+              (sessionStorage).
             </span>
           )}
         </div>

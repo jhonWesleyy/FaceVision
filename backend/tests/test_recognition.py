@@ -10,11 +10,16 @@ import face_recognition
 import numpy as np
 import pytest
 
+from tests.conftest import TEST_API_KEY
+
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
     from numpy.typing import NDArray
 
 _REGISTER = "/api/recognition/register"
+_RECOGNIZE = "/api/recognition/recognize"
+_LIST = "/api/recognition/registered"
+_AUTH = {"X-API-Key": TEST_API_KEY}
 _BOX = (10, 60, 60, 10)
 
 
@@ -35,26 +40,26 @@ def _fake_faces(monkeypatch: pytest.MonkeyPatch, n_faces: int) -> None:
 
 
 def _names(client: TestClient) -> list[str]:
-    names: list[str] = client.get("/api/recognition/registered").json()["names"]
+    names: list[str] = client.get(_LIST, headers=_AUTH).json()["names"]
     return names
 
 
 class TestListRegistered:
     def test_list_empty_db(self, client: TestClient, tmp_faces_db: str) -> None:
-        resp = client.get("/api/recognition/registered")
+        resp = client.get(_LIST, headers=_AUTH)
         assert resp.status_code == 200
         data = resp.json()
         assert "names" in data
         assert "total" in data
 
     def test_list_total_matches_names(self, client: TestClient, populated_faces_db: str) -> None:
-        data = client.get("/api/recognition/registered").json()
+        data = client.get(_LIST, headers=_AUTH).json()
         assert data["total"] == len(data["names"])
 
     def test_list_contains_registered_name(
         self, client: TestClient, populated_faces_db: str
     ) -> None:
-        data = client.get("/api/recognition/registered").json()
+        data = client.get(_LIST, headers=_AUTH).json()
         assert "TestUser" in data["names"]
 
 
@@ -70,7 +75,7 @@ class TestDeleteRegistered:
         self, client: TestClient, populated_faces_db: str, auth_headers: dict[str, str]
     ) -> None:
         client.delete("/api/recognition/registered/TestUser", headers=auth_headers)
-        data = client.get("/api/recognition/registered").json()
+        data = client.get(_LIST, headers=_AUTH).json()
         assert "TestUser" not in data["names"]
 
     def test_delete_nonexistent_returns_404(
@@ -129,19 +134,19 @@ class TestRecognizeFace:
     def test_recognize_invalid_image_returns_400(
         self, client: TestClient, tmp_faces_db: str
     ) -> None:
-        resp = client.post("/api/recognition/recognize", json={"image": "invalido!!!!"})
+        resp = client.post(_RECOGNIZE, json={"image": "invalido!!!!"}, headers=_AUTH)
         assert resp.status_code == 400
 
     def test_recognize_blank_returns_200(
         self, client: TestClient, blank_image_b64: str, tmp_faces_db: str
     ) -> None:
-        resp = client.post("/api/recognition/recognize", json={"image": blank_image_b64})
+        resp = client.post(_RECOGNIZE, json={"image": blank_image_b64}, headers=_AUTH)
         assert resp.status_code == 200
 
     def test_recognize_response_schema(
         self, client: TestClient, blank_image_b64: str, tmp_faces_db: str
     ) -> None:
-        data = client.post("/api/recognition/recognize", json={"image": blank_image_b64}).json()
+        data = client.post(_RECOGNIZE, json={"image": blank_image_b64}, headers=_AUTH).json()
         assert "recognized" in data
         assert "unknown_count" in data
         assert "annotated_image" in data
@@ -149,7 +154,7 @@ class TestRecognizeFace:
     def test_recognize_blank_no_faces(
         self, client: TestClient, blank_image_b64: str, tmp_faces_db: str
     ) -> None:
-        data = client.post("/api/recognition/recognize", json={"image": blank_image_b64}).json()
+        data = client.post(_RECOGNIZE, json={"image": blank_image_b64}, headers=_AUTH).json()
         assert data["recognized"] == []
         assert data["unknown_count"] == 0
 
@@ -158,14 +163,14 @@ class TestRecognizeFace:
         self, client: TestClient, blank_image_b64: str, tmp_faces_db: str, tolerance: float
     ) -> None:
         resp = client.post(
-            "/api/recognition/recognize", json={"image": blank_image_b64, "tolerance": tolerance}
+            _RECOGNIZE, json={"image": blank_image_b64, "tolerance": tolerance}, headers=_AUTH
         )
         assert resp.status_code == 200
 
     def test_recognize_missing_image_returns_422(
         self, client: TestClient, tmp_faces_db: str
     ) -> None:
-        resp = client.post("/api/recognition/recognize", json={})
+        resp = client.post(_RECOGNIZE, json={}, headers=_AUTH)
         assert resp.status_code == 422
 
 
@@ -209,7 +214,7 @@ class TestWriteAuth:
     ) -> None:
         resp = client.delete("/api/recognition/registered/TestUser")
         assert resp.status_code == 401
-        names = client.get("/api/recognition/registered").json()["names"]
+        names = client.get(_LIST, headers=_AUTH).json()["names"]
         assert "TestUser" in names
 
     def test_delete_all_without_key_returns_401(
@@ -217,17 +222,17 @@ class TestWriteAuth:
     ) -> None:
         resp = client.delete("/api/recognition/registered")
         assert resp.status_code == 401
-        assert client.get("/api/recognition/registered").json()["total"] == 1
+        assert client.get(_LIST, headers=_AUTH).json()["total"] == 1
 
     def test_delete_all_with_key_returns_200(
         self, client: TestClient, populated_faces_db: str, auth_headers: dict[str, str]
     ) -> None:
         resp = client.delete("/api/recognition/registered", headers=auth_headers)
         assert resp.status_code == 200
-        assert client.get("/api/recognition/registered").json()["total"] == 0
+        assert client.get(_LIST, headers=_AUTH).json()["total"] == 0
 
-    def test_list_stays_open_without_key(self, client: TestClient, tmp_faces_db: str) -> None:
-        assert client.get("/api/recognition/registered").status_code == 200
+    def test_list_with_key_returns_200(self, client: TestClient, tmp_faces_db: str) -> None:
+        assert client.get(_LIST, headers=_AUTH).status_code == 200
 
 
 class TestRegisterDuplicate:
@@ -244,7 +249,7 @@ class TestRegisterDuplicate:
             headers=auth_headers,
         )
         assert resp.status_code == 409
-        assert client.get("/api/recognition/registered").json()["total"] == 1
+        assert client.get(_LIST, headers=_AUTH).json()["total"] == 1
 
 
 class TestRegisterFaceCount:
@@ -409,7 +414,7 @@ class TestCorruptedDatabase:
     def test_list_returns_500(
         self, client: TestClient, tmp_faces_db: str, corrupted_db: bytes
     ) -> None:
-        resp = client.get("/api/recognition/registered")
+        resp = client.get(_LIST, headers=_AUTH)
         assert resp.status_code == 500
         assert "não será sobrescrito" in resp.json()["detail"]
 
@@ -458,7 +463,7 @@ class TestCorruptedDatabase:
         tmp_faces_db: str,
         corrupted_db: bytes,
     ) -> None:
-        resp = client.post("/api/recognition/recognize", json={"image": blank_image_b64})
+        resp = client.post(_RECOGNIZE, json={"image": blank_image_b64}, headers=_AUTH)
         assert resp.status_code == 500
 
 
@@ -488,3 +493,67 @@ class TestWriteFailure:
         assert "Falha ao gravar" in resp.json()["detail"]
         with open(populated_faces_db, "rb") as f:
             assert f.read() == original
+
+
+class TestReadAuth:
+    """Leitura biométrica (listar nomes, reconhecer) exige a chave, com falha fechada."""
+
+    @pytest.fixture
+    def read_calls(self, blank_image_b64: str) -> list[tuple[str, str, dict[str, object] | None]]:
+        return [("GET", _LIST, None), ("POST", _RECOGNIZE, {"image": blank_image_b64})]
+
+    def _call(
+        self,
+        client: TestClient,
+        call: tuple[str, str, dict[str, object] | None],
+        headers: dict[str, str] | None,
+    ) -> int:
+        method, url, body = call
+        if method == "GET":
+            resp = client.get(url, headers=headers)
+        else:
+            resp = client.post(url, json=body, headers=headers)
+        status: int = resp.status_code
+        return status
+
+    def test_without_key_returns_401(
+        self,
+        client: TestClient,
+        populated_faces_db: str,
+        read_calls: list[tuple[str, str, dict[str, object] | None]],
+    ) -> None:
+        for call in read_calls:
+            assert self._call(client, call, None) == 401, call[1]
+
+    def test_wrong_key_returns_401(
+        self,
+        client: TestClient,
+        populated_faces_db: str,
+        read_calls: list[tuple[str, str, dict[str, object] | None]],
+    ) -> None:
+        for call in read_calls:
+            assert self._call(client, call, {"X-API-Key": "chave-errada"}) == 401, call[1]
+
+    def test_without_server_key_returns_503(
+        self,
+        client: TestClient,
+        populated_faces_db: str,
+        read_calls: list[tuple[str, str, dict[str, object] | None]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("FACEVISION_API_KEY")
+        for call in read_calls:
+            assert self._call(client, call, _AUTH) == 503, call[1]
+
+    def test_unauthorized_list_has_no_names(
+        self, client: TestClient, populated_faces_db: str
+    ) -> None:
+        resp = client.get(_LIST)
+        assert "TestUser" not in resp.text
+
+    def test_with_key_returns_data(
+        self, client: TestClient, populated_faces_db: str, blank_image_b64: str
+    ) -> None:
+        assert _names(client) == ["TestUser"]
+        resp = client.post(_RECOGNIZE, json={"image": blank_image_b64}, headers=_AUTH)
+        assert resp.status_code == 200

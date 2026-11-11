@@ -2,7 +2,7 @@
  * Página de reconhecimento facial com cadastro e identificação de pessoas.
  */
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiKeyField } from "@/components/ApiKeyField";
 import { CameraFeed } from "@/components/CameraFeed";
 import { FaceList } from "@/components/FaceList";
@@ -10,7 +10,7 @@ import { RegisterModal } from "@/components/RegisterModal";
 import { ResultPanel } from "@/components/ResultPanel";
 import { useCamera } from "@/hooks/useCamera";
 import { useInterval } from "@/hooks/useInterval";
-import { api, hasApiKey } from "@/services/api";
+import { ApiRequestError, api, hasApiKey, uiErrorMessage } from "@/services/api";
 import type { RecognizeResult } from "@/types/api";
 
 export function RecognitionPage(): React.JSX.Element {
@@ -26,11 +26,16 @@ export function RecognitionPage(): React.JSX.Element {
   const [keyConfigured, setKeyConfigured] = useState(hasApiKey);
 
   /** Relê a sessão: um 401 descarta a chave salva. */
-  const refreshKeyState = (): void => {
+  const refreshKeyState = useCallback((): void => {
     setKeyConfigured(hasApiKey());
-  };
+  }, []);
 
-  const analyze = async (): Promise<void> => {
+  // Sem chave não há como reconhecer: desliga o modo contínuo (ex.: um 401 a descartou).
+  useEffect(() => {
+    if (!keyConfigured) setAutoMode(false);
+  }, [keyConfigured]);
+
+  const analyze = async (fromInterval = false): Promise<void> => {
     const img = capture();
     if (!img) return;
 
@@ -41,7 +46,9 @@ export function RecognitionPage(): React.JSX.Element {
       const data = await api.recognizeFaces(img, tolerance);
       setResult(data);
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : "Erro desconhecido");
+      const message = uiErrorMessage(err, fromInterval);
+      if (message !== null) setApiError(message);
+      if (err instanceof ApiRequestError && err.status === 401) refreshKeyState();
     } finally {
       setLoading(false);
     }
@@ -59,7 +66,7 @@ export function RecognitionPage(): React.JSX.Element {
     setShowModal(true);
   };
 
-  useInterval(() => void analyze(), autoMode && active ? 1000 : null);
+  useInterval(() => void analyze(true), autoMode && active ? 1000 : null);
 
   return (
     <div className="page-layout">
@@ -94,7 +101,7 @@ export function RecognitionPage(): React.JSX.Element {
           <button
             className="btn-secondary"
             onClick={handleCapture}
-            disabled={!active || loading}
+            disabled={!active || loading || !keyConfigured}
             type="button"
           >
             {loading ? "Analisando..." : "🔍 Reconhecer"}
@@ -112,12 +119,18 @@ export function RecognitionPage(): React.JSX.Element {
             onClick={() => {
               setAutoMode((v) => !v);
             }}
-            disabled={!active}
+            disabled={!active || !keyConfigured}
             type="button"
           >
             {autoMode ? "⏸ Pausar" : "▶ Contínuo"}
           </button>
         </div>
+
+        {!keyConfigured && (
+          <p className="info-box" role="status">
+            Configure a chave de API acima para reconhecer.
+          </p>
+        )}
 
         <div className="tolerance-control">
           <label htmlFor="tolerance-range">
@@ -183,7 +196,11 @@ export function RecognitionPage(): React.JSX.Element {
 
         <ApiKeyField configured={keyConfigured} onChange={setKeyConfigured} />
 
-        <FaceList refreshTrigger={refreshList} onAuthChange={refreshKeyState} />
+        <FaceList
+          refreshTrigger={refreshList}
+          keyConfigured={keyConfigured}
+          onAuthChange={refreshKeyState}
+        />
       </div>
     </div>
   );

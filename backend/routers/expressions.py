@@ -8,10 +8,11 @@ from typing import TYPE_CHECKING
 import cv2
 import face_recognition
 import numpy as np
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from models.schemas import BoundingBox, ExpressionResult, ExpressionsResponse, ImagePayload
 from services.face_service import ImageBGR, decode_image, encode_image
+from services.limits import limit_image_concurrency
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -219,7 +220,12 @@ def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
     return annotated
 
 
-@router.post("/analyze", response_model=ExpressionsResponse, summary="Analisar expressões faciais")
+@router.post(
+    "/analyze",
+    response_model=ExpressionsResponse,
+    summary="Analisar expressões faciais",
+    dependencies=[Depends(limit_image_concurrency)],
+)
 def analyze_expressions(payload: ImagePayload) -> ExpressionsResponse:
     """Classifica expressões faciais em 7 categorias (Feliz, Triste, Raiva, etc.).
 

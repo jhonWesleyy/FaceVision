@@ -7,7 +7,7 @@ import { CameraFeed } from "@/components/CameraFeed";
 import { ResultPanel } from "@/components/ResultPanel";
 import { useCamera } from "@/hooks/useCamera";
 import { useInterval } from "@/hooks/useInterval";
-import { api } from "@/services/api";
+import { api, uiErrorMessage } from "@/services/api";
 import type { TrackingResult } from "@/types/api";
 
 const POSE_EMOJI: Record<string, string> = {
@@ -25,7 +25,7 @@ export function TrackingPage(): React.JSX.Element {
   const [apiError, setApiError] = useState<string | null>(null);
   const [autoMode, setAutoMode] = useState(false);
 
-  const analyze = async (): Promise<void> => {
+  const analyze = async (fromInterval = false): Promise<void> => {
     const img = capture();
     if (!img) return;
 
@@ -36,13 +36,14 @@ export function TrackingPage(): React.JSX.Element {
       const data = await api.getLandmarks(img);
       setResult(data);
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : "Erro desconhecido");
+      const message = uiErrorMessage(err, fromInterval);
+      if (message !== null) setApiError(message);
     } finally {
       setLoading(false);
     }
   };
 
-  useInterval(() => void analyze(), autoMode && active ? 700 : null);
+  useInterval(() => void analyze(true), autoMode && active ? 700 : null);
 
   return (
     <div className="page-layout">

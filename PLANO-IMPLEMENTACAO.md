@@ -25,7 +25,7 @@ Marque uma sessão como concluída somente quando seu critério de aceite for at
 
 - [x] Sessão 1 — autenticação no frontend e proxy/Ngrok
 - [x] Sessão 2 — armazenamento seguro, validação do cadastro e falhas do DeepFace
-- [ ] Sessão 2B — exposição da API: leitura protegida e limite de carga
+- [x] Sessão 2B — exposição da API: leitura protegida e limite de carga
 - [ ] Sessão 3 — métricas, inicialização do dlib, chamadas periódicas, câmera, payloads e privacidade
 - [ ] Sessão final — revisão integrada e verificações completas
 
@@ -358,6 +358,37 @@ Pendências:
 - Comportamento com o DeepFace real (formato de `face_confidence` sem rosto) só foi testado com
   simulação; vale conferir manualmente se o extra `expressions` for instalado.
 
+### Sessão 2B (concluída em 2026-11-11, sem commit)
+
+Decisões confirmadas pelo usuário em 2026-11-11: leitura biométrica protegida por chave; limite
+padrão 2; sem chave, Reconhecer e Contínuo ficam desabilitados com aviso.
+
+Decisões:
+- `GET /registered` e `POST /recognize` usam `require_api_key` (falha fechada: 503/401). A
+  mensagem 503 virou genérica ("Rotas protegidas desativadas…"), no backend e no frontend.
+  Detecção, landmarks e expressões seguem abertas.
+- `services/limits.py`: `ConcurrencyLimiter` (`BoundedSemaphore`, `acquire(blocking=False)`) e a
+  dependência `limit_image_concurrency` nas 5 rotas de imagem; sem vaga → 429 com
+  `Retry-After: 1`, sem fila. `FACEVISION_MAX_CONCURRENT` (padrão 2) é lido no import; valor
+  inválido (não inteiro ou < 1) impede a inicialização. A chave é checada **antes** do limite
+  (requisição recusada não ocupa vaga). `GET /registered` e os DELETE não entram no limite.
+- Frontend: `auth: true` em `listRegistered`/`recognizeFaces`; helpers `isBusyError`,
+  `isAuthError` e `uiErrorMessage(err, fromInterval)`. As 4 páginas usam `analyze(true)` no
+  intervalo: 429 no modo contínuo descarta o quadro sem mensagem; no clique manual mostra
+  "Servidor ocupado…". `FaceList` recebe `keyConfigured` (recarrega quando a chave muda) e, sem
+  chave/401/erro, mostra o motivo em vez de "Nenhum rosto registrado". Na página de
+  Reconhecimento um 401 relê a chave e o modo contínuo desliga quando ela some.
+- Textos do `ApiKeyField`, `.env.example` e README (tabela de rotas com chave/limite, aviso do que
+  fica exposto no Ngrok, variável `FACEVISION_MAX_CONCURRENT`) atualizados.
+
+Verificações (2026-11-11): `make check` — ruff ok, mypy ok (25 arquivos), 188 testes passando;
+`npm run check` — tsc ok, eslint ok, 89 testes passando; `npm run build` ok. Teste com threads
+confirma 429 para a requisição excedente enquanto a primeira roda e `/health` respondendo.
+`FACEVISION_MAX_CONCURRENT=0` derruba o import de `main` com mensagem clara.
+
+Pendências:
+- Teste manual pelo celular (Ngrok) com o modo contínuo e a chave configurada não foi executado.
+
 ### Revisão do plano (2026-11-11)
 
 Itens incorporados a partir da análise de 2026-11-10:
@@ -369,5 +400,4 @@ Itens incorporados a partir da análise de 2026-11-10:
 - `PLANO-CORRECOES.md`: etapas 0 a 4 marcadas conforme os commits; o status da Sessão 1 aqui foi corrigido.
 
 Decisões pendentes do usuário:
-- Sessão 2B: confirmar leitura biométrica protegida por chave e o limite de concorrência padrão (2).
 - Sessão final: licença (MIT e titular) ou remoção do selo.

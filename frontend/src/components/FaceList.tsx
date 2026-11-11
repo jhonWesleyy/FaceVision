@@ -1,37 +1,57 @@
 /**
  * Lista de rostos registrados no banco com opção de remoção.
+ *
+ * Listar exige a chave de API: sem ela (ou com 401) a lista orienta a configurar a chave em
+ * vez de dizer que não há rostos.
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { ApiRequestError, api } from "@/services/api";
+import { ApiRequestError, api, isAuthError } from "@/services/api";
 
 interface Props {
   refreshTrigger: number;
+  /** Há chave configurada nesta sessão; mudar o valor recarrega a lista. */
+  keyConfigured: boolean;
   /** Chamado quando o estado da chave pode ter mudado (ex.: 401 a descarta). */
   onAuthChange?: () => void;
 }
 
-export function FaceList({ refreshTrigger, onAuthChange }: Props): React.JSX.Element {
+const NEEDS_KEY_MESSAGE = "Configure a chave de API acima para ver os rostos registrados.";
+
+export function FaceList({
+  refreshTrigger,
+  keyConfigured,
+  onAuthChange,
+}: Props): React.JSX.Element {
   const [faces, setFaces] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Motivo de a lista não ter sido carregada (sem chave ou outro erro). */
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await api.listRegistered();
       setFaces(data.names);
-    } catch {
+    } catch (err) {
       setFaces([]);
+      if (isAuthError(err)) {
+        setLoadError(NEEDS_KEY_MESSAGE);
+        if (err instanceof ApiRequestError && err.status === 401) onAuthChange?.();
+      } else {
+        setLoadError(err instanceof Error ? err.message : "Erro ao carregar a lista.");
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onAuthChange]);
 
   useEffect(() => {
     void load();
-  }, [load, refreshTrigger]);
+  }, [load, refreshTrigger, keyConfigured]);
 
   const handleDelete = async (name: string): Promise<void> => {
     setDeleting(name);
@@ -64,7 +84,11 @@ export function FaceList({ refreshTrigger, onAuthChange }: Props): React.JSX.Ele
         </p>
       )}
 
-      {faces.length === 0 ? (
+      {loadError !== null ? (
+        <p className="info-box face-list-empty" role="status">
+          {loadError}
+        </p>
+      ) : faces.length === 0 ? (
         <p className="face-list-empty">Nenhum rosto registrado ainda.</p>
       ) : (
         <ul>

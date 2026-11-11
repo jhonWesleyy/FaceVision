@@ -8,7 +8,8 @@
  *
  * A chave de API (`FACEVISION_API_KEY` do backend) é digitada pela pessoa na interface e
  * guardada apenas em `sessionStorage`. Ela nunca vem de `VITE_*` (ficaria pública no bundle)
- * e só é enviada, no header `X-API-Key`, nas rotas de escrita.
+ * e só é enviada, no header `X-API-Key`, nas rotas protegidas: cadastro, remoção e as que
+ * leem dados biométricos (listar nomes e reconhecer).
  */
 
 import type {
@@ -85,7 +86,27 @@ export class ApiRequestError extends Error {
   }
 }
 
-const MISSING_KEY_MESSAGE = "Configure a chave de API antes de cadastrar ou remover rostos.";
+const MISSING_KEY_MESSAGE =
+  "Configure a chave de API para listar, reconhecer, cadastrar ou remover rostos.";
+
+/** Servidor no limite de imagens simultâneas (429): o quadro pode ser descartado. */
+export function isBusyError(err: unknown): boolean {
+  return err instanceof ApiRequestError && err.status === 429;
+}
+
+/** Falta de chave: recusada pelo servidor (401) ou nem enviada por não estar configurada. */
+export function isAuthError(err: unknown): boolean {
+  return err instanceof ApiRequestError && (err.status === 401 || err.status === STATUS_NOT_SENT);
+}
+
+/**
+ * Mensagem a exibir para um erro, ou `null` quando ele deve ser ignorado: no modo contínuo
+ * um 429 só descarta o quadro, sem piscar erro na tela.
+ */
+export function uiErrorMessage(err: unknown, fromInterval: boolean): string | null {
+  if (fromInterval && isBusyError(err)) return null;
+  return err instanceof Error ? err.message : "Erro desconhecido";
+}
 
 /** Monta a mensagem exibida para cada status relevante. */
 function messageFor(status: number, detail: string | null): string {
@@ -96,8 +117,10 @@ function messageFor(status: number, detail: string | null): string {
       return (
         detail ?? "Nome já cadastrado. Remova o registro existente antes de cadastrar de novo."
       );
+    case 429:
+      return "Servidor ocupado processando outras imagens. Tente de novo em instantes.";
     case 503:
-      return "Escrita desativada no servidor: FACEVISION_API_KEY não está configurada no backend.";
+      return "Rotas protegidas desativadas no servidor: FACEVISION_API_KEY não está configurada no backend.";
     default:
       return detail ?? `HTTP ${String(status)}`;
   }
@@ -137,7 +160,7 @@ type Method = "GET" | "POST" | "DELETE";
 
 interface RequestOptions {
   body?: unknown;
-  /** Rota de escrita protegida: exige chave e envia `X-API-Key`. */
+  /** Rota protegida: exige chave e envia `X-API-Key`. */
   auth?: boolean;
 }
 
@@ -190,15 +213,16 @@ export const api = {
       auth: true,
     }),
 
-  /** Reconhece rostos na imagem comparando com o banco. */
+  /** Reconhece rostos na imagem comparando com o banco (exige chave de API). */
   recognizeFaces: (image: string, tolerance = 0.6): Promise<RecognizeResult> =>
     request<RecognizeResult>("POST", "/api/recognition/recognize", {
       body: { image, tolerance },
+      auth: true,
     }),
 
-  /** Lista todos os rostos registrados. */
+  /** Lista todos os rostos registrados (exige chave de API). */
   listRegistered: (): Promise<RegisteredList> =>
-    request<RegisteredList>("GET", "/api/recognition/registered"),
+    request<RegisteredList>("GET", "/api/recognition/registered", { auth: true }),
 
   /** Remove um rosto registrado pelo nome (exige chave de API). */
   deleteRegistered: (name: string): Promise<DeleteResult> =>

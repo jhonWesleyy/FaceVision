@@ -21,6 +21,7 @@ from models.schemas import (
 )
 from services.auth import require_api_key
 from services.face_service import decode_image, encode_image
+from services.limits import limit_image_concurrency
 from services.storage import FaceEncoding, edit_known_faces, load_known_faces
 
 router = APIRouter()
@@ -34,7 +35,7 @@ _COLOR_UNKNOWN: tuple[int, int, int] = (0, 80, 255)
     "/register",
     response_model=RegisterResult,
     summary="Registrar rosto",
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_api_key), Depends(limit_image_concurrency)],
 )
 def register_face(payload: RegisterPayload) -> RegisterResult:
     """Registra um novo rosto associado a um nome no banco de embeddings.
@@ -93,9 +94,17 @@ def _ensure_name_available(name: str, known: dict[str, FaceEncoding]) -> None:
         )
 
 
-@router.post("/recognize", response_model=RecognizeResult, summary="Reconhecer rostos")
+@router.post(
+    "/recognize",
+    response_model=RecognizeResult,
+    summary="Reconhecer rostos",
+    dependencies=[Depends(require_api_key), Depends(limit_image_concurrency)],
+)
 def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
-    """Reconhece rostos na imagem comparando com o banco de embeddings registrados."""
+    """Reconhece rostos na imagem comparando com o banco de embeddings registrados.
+
+    Exige chave: identifica pessoas a partir de dados biométricos armazenados.
+    """
     try:
         img = decode_image(payload.image)
     except ValueError as exc:
@@ -163,9 +172,14 @@ def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
     )
 
 
-@router.get("/registered", response_model=RegisteredList, summary="Listar rostos registrados")
+@router.get(
+    "/registered",
+    response_model=RegisteredList,
+    summary="Listar rostos registrados",
+    dependencies=[Depends(require_api_key)],
+)
 def list_registered() -> RegisteredList:
-    """Lista todos os nomes de rostos registrados no banco."""
+    """Lista todos os nomes de rostos registrados no banco (exige chave)."""
     known = load_known_faces()
     return RegisteredList(names=list(known.keys()), total=len(known))
 

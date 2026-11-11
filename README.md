@@ -226,21 +226,29 @@ então o backend nunca fica exposto diretamente (ele escuta só em `127.0.0.1`).
 2. Inicie o túnel: `ngrok http 5173`.
 3. Abra no celular a URL HTTPS mostrada pelo Ngrok (ex.: `https://abc123.ngrok-free.app`).
 
+> **O que fica exposto com o túnel ligado:** qualquer pessoa com a URL abre a interface e usa
+> detecção, landmarks e expressões (rotas abertas, mas sujeitas ao limite de concorrência).
+> Listar nomes, reconhecer pessoas, cadastrar e remover exigem a chave de API. Desligue o túnel
+> quando não estiver usando.
+
 Não é preciso mudar o `frontend/.env` nem o `ALLOWED_ORIGINS`: as chamadas são relativas
 e passam pelo mesmo host da página. O Vite aceita apenas `localhost` e subdomínios
 `.ngrok-free.app` / `.ngrok.app` (`server.allowedHosts` em `vite.config.ts`).
 
 ### Chave de API na interface
 
-Cadastrar e remover rostos exige a `FACEVISION_API_KEY` configurada no backend
+Listar, reconhecer, cadastrar e remover rostos exige a `FACEVISION_API_KEY` configurada no backend
 (veja [Variáveis de ambiente](#variáveis-de-ambiente)). Na página **Reconhecimento**, informe a
 mesma chave no campo **Chave de API**:
 
 - ela fica só no `sessionStorage` da aba (some ao fechar a aba) e não é exibida depois de salva;
-- é enviada apenas no header `X-API-Key` do cadastro e da remoção, nunca em URL, leitura ou
-  reconhecimento; o proxy do Vite repassa o header ao backend;
+- é enviada apenas no header `X-API-Key` das rotas protegidas (listar, reconhecer, cadastrar e
+  remover), nunca em URL nem nas rotas abertas; o proxy do Vite repassa o header ao backend;
+- sem chave, a lista de rostos orienta a configurá-la e os botões Reconhecer e Contínuo ficam
+  desabilitados;
 - se o servidor recusar a chave (401), ela é apagada e a interface pede outra;
-- 409 indica nome já cadastrado; 503 indica que o servidor está sem `FACEVISION_API_KEY`.
+- 409 indica nome já cadastrado; 503 indica que o servidor está sem `FACEVISION_API_KEY`;
+  429 indica servidor ocupado (tente de novo em instantes).
 
 > Nunca coloque a chave em `VITE_*`: essas variáveis vão para o bundle público.
 
@@ -249,6 +257,25 @@ mesma chave no campo **Chave de API**:
 ## API Reference
 
 A documentação interativa completa está em **http://localhost:8000/docs** após iniciar o servidor.
+
+| Rota | Exige `X-API-Key` | Limite de concorrência |
+|------|:-----------------:|:----------------------:|
+| `GET /health` | não | não |
+| `POST /api/detection/detect` | não | sim |
+| `POST /api/recognition/register` | **sim** | sim |
+| `POST /api/recognition/recognize` | **sim** | sim |
+| `GET /api/recognition/registered` | **sim** | não |
+| `DELETE /api/recognition/registered/{name}` | **sim** | não |
+| `DELETE /api/recognition/registered` | **sim** | não |
+| `POST /api/tracking/landmarks` | não | sim |
+| `POST /api/expressions/analyze` | não | sim |
+
+- **Chave:** as rotas que leem ou alteram dados biométricos armazenados exigem a chave. Falha
+  fechada: sem `FACEVISION_API_KEY` no servidor respondem 503; sem a chave ou com chave errada, 401.
+- **Concorrência:** as rotas de imagem dividem um limite global de processamento simultâneo
+  (`FACEVISION_MAX_CONCURRENT`, padrão 2). Sem vaga, a resposta é **429** com `Retry-After: 1`,
+  sem fila. O limite não é por IP: atrás do proxy do Vite e do Ngrok todo cliente chega como
+  `127.0.0.1`. No modo contínuo a interface descarta o quadro recusado em silêncio.
 
 ### Health
 
@@ -489,7 +516,8 @@ facevision/
 
 | Variável | Padrão | Descrição |
 |----------|--------|-----------|
-| `FACEVISION_API_KEY` | — | Chave exigida no header `X-API-Key` para registrar e remover rostos. Sem ela, essas rotas respondem 503 (leitura e reconhecimento continuam funcionando). |
+| `FACEVISION_API_KEY` | — | Chave exigida no header `X-API-Key` para listar, reconhecer, registrar e remover rostos. Sem ela, essas rotas respondem 503 (detecção, landmarks e expressões continuam funcionando). |
+| `FACEVISION_MAX_CONCURRENT` | `2` | Máximo de imagens processadas ao mesmo tempo nas rotas de imagem; as excedentes recebem 429 com `Retry-After`. Inteiro ≥ 1; valor inválido impede o servidor de iniciar. |
 | `ALLOWED_ORIGINS` | `http://localhost:5173` | Origens aceitas pelo CORS, separadas por vírgula. Ex.: `ALLOWED_ORIGINS="http://localhost:5173,https://abc123.ngrok-free.app" make run` |
 
 Copie `backend/.env.example` para `backend/.env` e preencha: o `make run` carrega o arquivo automaticamente. O caminho do banco de embeddings (`data/known_faces.json`) e do modelo dlib (`models/shape_predictor_68_face_landmarks.dat`) são relativos ao diretório do projeto.

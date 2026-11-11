@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from models.schemas import DetectionResult, ImagePayload
 from services.face_service import decode_image, detect_faces_opencv, encode_image
+from services.limits import limit_image_concurrency
 
 router = APIRouter()
 
 
-@router.post("/detect", response_model=DetectionResult, summary="Detectar rostos")
+@router.post(
+    "/detect",
+    response_model=DetectionResult,
+    summary="Detectar rostos",
+    dependencies=[Depends(limit_image_concurrency)],
+)
 def detect_faces(payload: ImagePayload) -> DetectionResult:
     """Detecta rostos na imagem e retorna bounding boxes, confiança e imagem anotada.
 

@@ -5,6 +5,7 @@ import { CameraFeed } from "@/components/CameraFeed";
 import { FaceList } from "@/components/FaceList";
 import { RegisterModal } from "@/components/RegisterModal";
 import { ResultPanel } from "@/components/ResultPanel";
+import { RecognitionPage } from "@/pages/RecognitionPage";
 import { getApiKey, hasApiKey, setApiKey } from "@/services/api";
 
 /** Chave fictícia: nunca usar uma chave real nos testes. */
@@ -143,6 +144,7 @@ describe("RegisterModal", () => {
 
 describe("FaceList", () => {
   beforeEach(() => {
+    setApiKey(CHAVE_TESTE);
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: (): Promise<{ names: string[]; total: number }> =>
@@ -151,12 +153,12 @@ describe("FaceList", () => {
   });
 
   it("renderiza título da lista", async () => {
-    render(<FaceList refreshTrigger={0} />);
+    render(<FaceList refreshTrigger={0} keyConfigured />);
     expect(await screen.findByText("Rostos Registrados")).toBeTruthy();
   });
 
   it("mostra mensagem de lista vazia", async () => {
-    render(<FaceList refreshTrigger={0} />);
+    render(<FaceList refreshTrigger={0} keyConfigured />);
     expect(await screen.findByText(/Nenhum rosto registrado/i)).toBeTruthy();
   });
 
@@ -167,7 +169,7 @@ describe("FaceList", () => {
         Promise.resolve({ names: ["João", "Maria"], total: 2 }),
     });
 
-    render(<FaceList refreshTrigger={0} />);
+    render(<FaceList refreshTrigger={0} keyConfigured />);
 
     await waitFor(() => {
       expect(screen.getByText("João")).toBeTruthy();
@@ -182,7 +184,7 @@ describe("FaceList", () => {
         Promise.resolve({ names: ["A", "B", "C"], total: 3 }),
     });
 
-    render(<FaceList refreshTrigger={0} />);
+    render(<FaceList refreshTrigger={0} keyConfigured />);
     expect(await screen.findByText("3")).toBeTruthy();
   });
 });
@@ -192,7 +194,9 @@ describe("FaceList", () => {
 describe("ApiKeyField", () => {
   it("sem chave: orienta a configurar antes de escrever", () => {
     render(<ApiKeyField configured={false} onChange={vi.fn()} />);
-    expect(screen.getByText(/necessária para cadastrar ou remover/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/necessária para listar, reconhecer, cadastrar ou remover/i),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Apagar chave/i })).not.toBeInTheDocument();
   });
 
@@ -309,10 +313,15 @@ describe("RegisterModal com chave de API", () => {
 
   it("503: explica que a escrita está desativada no servidor", async () => {
     setApiKey(CHAVE_TESTE);
-    mockFetchError(503, "Escrita desativada: FACEVISION_API_KEY não configurada no servidor.");
+    mockFetchError(
+      503,
+      "Rotas protegidas desativadas: FACEVISION_API_KEY não configurada no servidor.",
+    );
     render(<RegisterModal {...props} />);
     preencherERegistrar();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Escrita desativada no servidor/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Rotas protegidas desativadas no servidor/i,
+    );
   });
 });
 
@@ -337,22 +346,10 @@ describe("FaceList remoção", () => {
     );
   }
 
-  it("sem chave: mostra orientação inline e não chama DELETE", async () => {
-    mockListaEDelete({ ok: true, status: 200, body: {} });
-    render(<FaceList refreshTrigger={0} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remover João" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Configure a chave de API/i);
-    const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls as [
-      string,
-      RequestInit | undefined,
-    ][];
-    expect(calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
-  });
-
   it("com chave: remove o nome da lista", async () => {
     setApiKey(CHAVE_TESTE);
     mockListaEDelete({ ok: true, status: 200, body: { success: true, message: "ok" } });
-    render(<FaceList refreshTrigger={0} />);
+    render(<FaceList refreshTrigger={0} keyConfigured />);
     fireEvent.click(await screen.findByRole("button", { name: "Remover João" }));
     await waitFor(() => {
       expect(screen.queryByText("João")).not.toBeInTheDocument();
@@ -367,18 +364,89 @@ describe("FaceList remoção", () => {
       body: { detail: "Chave de API ausente ou inválida." },
     });
     const onAuthChange = vi.fn();
-    render(<FaceList refreshTrigger={0} onAuthChange={onAuthChange} />);
+    render(<FaceList refreshTrigger={0} keyConfigured onAuthChange={onAuthChange} />);
     fireEvent.click(await screen.findByRole("button", { name: "Remover João" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/ausente ou inválida/i);
     expect(onAuthChange).toHaveBeenCalled();
     expect(screen.getByText("João")).toBeInTheDocument();
   });
 
-  it("503: mensagem inline de escrita desativada", async () => {
+  it("503: mensagem inline de rotas protegidas desativadas", async () => {
     setApiKey(CHAVE_TESTE);
-    mockListaEDelete({ ok: false, status: 503, body: { detail: "Escrita desativada" } });
-    render(<FaceList refreshTrigger={0} />);
+    mockListaEDelete({ ok: false, status: 503, body: { detail: "Rotas protegidas desativadas" } });
+    render(<FaceList refreshTrigger={0} keyConfigured />);
     fireEvent.click(await screen.findByRole("button", { name: "Remover João" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Escrita desativada no servidor/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Rotas protegidas desativadas no servidor/i,
+    );
+  });
+});
+
+// ── FaceList: leitura protegida ─────────────────────────────────────────────
+
+describe("FaceList sem chave ou com chave recusada", () => {
+  it("sem chave: orienta, não chama o backend e não diz que a lista está vazia", async () => {
+    const fn = vi.fn();
+    globalThis.fetch = fn;
+    render(<FaceList refreshTrigger={0} keyConfigured={false} />);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /Configure a chave de API acima para ver os rostos/i,
+    );
+    expect(screen.queryByText(/Nenhum rosto registrado/i)).not.toBeInTheDocument();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("401 na listagem: orienta, descarta a chave e avisa a página", async () => {
+    setApiKey(CHAVE_TESTE);
+    mockFetchError(401, "Chave de API ausente ou inválida.");
+    const onAuthChange = vi.fn();
+    render(<FaceList refreshTrigger={0} keyConfigured onAuthChange={onAuthChange} />);
+    expect(await screen.findByRole("status")).toHaveTextContent(/Configure a chave de API/i);
+    expect(screen.queryByText(/Nenhum rosto registrado/i)).not.toBeInTheDocument();
+    expect(onAuthChange).toHaveBeenCalled();
+    expect(hasApiKey()).toBe(false);
+  });
+
+  it("outro erro na listagem: mostra a mensagem em vez de lista vazia", async () => {
+    setApiKey(CHAVE_TESTE);
+    mockFetchError(500, "Banco de rostos inválido ou ilegível no servidor.");
+    render(<FaceList refreshTrigger={0} keyConfigured />);
+    expect(await screen.findByRole("status")).toHaveTextContent(/Banco de rostos inválido/i);
+    expect(screen.queryByText(/Nenhum rosto registrado/i)).not.toBeInTheDocument();
+  });
+
+  it("envia X-API-Key ao listar", async () => {
+    setApiKey(CHAVE_TESTE);
+    const fn = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: (): Promise<object> => Promise.resolve({ names: ["Ana"], total: 1 }),
+    });
+    globalThis.fetch = fn;
+    render(<FaceList refreshTrigger={0} keyConfigured />);
+    expect(await screen.findByText("Ana")).toBeInTheDocument();
+    const [, init] = fn.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-API-Key")).toBe(CHAVE_TESTE);
+  });
+});
+
+// ── RecognitionPage: sem chave ──────────────────────────────────────────────
+
+describe("RecognitionPage sem chave", () => {
+  beforeEach(() => {
+    globalThis.fetch = vi.fn();
+  });
+
+  it("orienta e desabilita Reconhecer e Contínuo", () => {
+    render(<RecognitionPage />);
+    expect(screen.getByText(/Configure a chave de API acima para reconhecer/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reconhecer/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Contínuo/ })).toBeDisabled();
+  });
+
+  it("com chave: não mostra a orientação de reconhecimento", () => {
+    setApiKey(CHAVE_TESTE);
+    render(<RecognitionPage />);
+    expect(screen.queryByText(/Configure a chave de API acima para reconhecer/i)).toBeNull();
   });
 });

@@ -6,7 +6,11 @@ import {
   clearApiKey,
   getApiKey,
   hasApiKey,
+  isAuthError,
+  isBusyError,
   setApiKey,
+  STATUS_NOT_SENT,
+  uiErrorMessage,
 } from "@/services/api";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -77,7 +81,7 @@ describe("chave de API", () => {
   });
 });
 
-// ── Leitura e reconhecimento: sem header ────────────────────────────────────
+// ── Rotas abertas: sem header ───────────────────────────────────────────────
 
 describe("rotas sem autenticação", () => {
   beforeEach(() => {
@@ -86,12 +90,6 @@ describe("rotas sem autenticação", () => {
 
   const casos: [string, () => Promise<unknown>, JsonValue][] = [
     ["health", () => api.health(), { status: "ok", version: "1.0.0" }],
-    ["listRegistered", () => api.listRegistered(), { names: [], total: 0 }],
-    [
-      "recognizeFaces",
-      () => api.recognizeFaces("img"),
-      { recognized: [], unknown_count: 0, annotated_image: "" },
-    ],
     [
       "detectFaces",
       () => api.detectFaces("img"),
@@ -163,7 +161,77 @@ describe("api.detectFaces", () => {
   });
 });
 
+// ── Leitura biométrica protegida ────────────────────────────────────────────
+
+describe("leitura biométrica exige chave", () => {
+  const casos: [string, () => Promise<unknown>, JsonValue][] = [
+    ["listRegistered", () => api.listRegistered(), { names: [], total: 0 }],
+    [
+      "recognizeFaces",
+      () => api.recognizeFaces("img"),
+      { recognized: [], unknown_count: 0, annotated_image: "" },
+    ],
+  ];
+
+  it.each(casos)("%s envia X-API-Key só no header", async (_n, call, data) => {
+    setApiKey(CHAVE_TESTE);
+    mockFetch(data);
+    await call();
+    const [url, init] = fetchCall();
+    expect(headersOf(init).get(API_KEY_HEADER)).toBe(CHAVE_TESTE);
+    expect(url).not.toContain(CHAVE_TESTE);
+  });
+
+  it.each(casos)("%s sem chave: recusa sem chamar o backend", async (_n, call) => {
+    const fn = vi.fn();
+    globalThis.fetch = fn;
+    const promise = call();
+    await expect(promise).rejects.toMatchObject({ status: STATUS_NOT_SENT });
+    await expect(promise).rejects.toThrow(/Configure a chave de API/);
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each(casos)("%s com 401: apaga a chave salva", async (_n, call) => {
+    setApiKey(CHAVE_TESTE);
+    mockFetchError("Chave de API ausente ou inválida.", 401);
+    await expect(call()).rejects.toMatchObject({ status: 401 });
+    expect(hasApiKey()).toBe(false);
+  });
+});
+
+// ── 429 e classificação de erros ────────────────────────────────────────────
+
+describe("servidor ocupado (429)", () => {
+  it("mensagem clara e isBusyError", async () => {
+    mockFetchError("Servidor ocupado processando outras imagens.", 429);
+    const err: unknown = await api.detectFaces("img").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as Error).message).toMatch(/Servidor ocupado/);
+    expect(isBusyError(err)).toBe(true);
+    expect(isAuthError(err)).toBe(false);
+  });
+
+  it("uiErrorMessage descarta o 429 só no modo contínuo", () => {
+    const busy = new ApiRequestError(429, "Servidor ocupado.");
+    expect(uiErrorMessage(busy, true)).toBeNull();
+    expect(uiErrorMessage(busy, false)).toBe("Servidor ocupado.");
+    expect(uiErrorMessage(new ApiRequestError(500, "falhou"), true)).toBe("falhou");
+    expect(uiErrorMessage("x", false)).toBe("Erro desconhecido");
+  });
+
+  it("isAuthError cobre 401 e chave não enviada", () => {
+    expect(isAuthError(new ApiRequestError(401, "x"))).toBe(true);
+    expect(isAuthError(new ApiRequestError(STATUS_NOT_SENT, "x"))).toBe(true);
+    expect(isAuthError(new ApiRequestError(503, "x"))).toBe(false);
+    expect(isAuthError(new Error("x"))).toBe(false);
+  });
+});
+
 describe("api.recognizeFaces", () => {
+  beforeEach(() => {
+    setApiKey(CHAVE_TESTE);
+  });
+
   it("envia tolerância padrão 0.6", async () => {
     mockFetch({ recognized: [], unknown_count: 0, annotated_image: "" });
     await api.recognizeFaces("img");
@@ -180,6 +248,10 @@ describe("api.recognizeFaces", () => {
 });
 
 describe("api.listRegistered", () => {
+  beforeEach(() => {
+    setApiKey(CHAVE_TESTE);
+  });
+
   it("chama GET /api/recognition/registered", async () => {
     mockFetch({ names: ["João", "Maria"], total: 2 });
     const result = await api.listRegistered();
@@ -252,9 +324,12 @@ describe("api.registerFace", () => {
 
   it("503: explica que a escrita está desativada no servidor", async () => {
     setApiKey(CHAVE_TESTE);
-    mockFetchError("Escrita desativada: FACEVISION_API_KEY não configurada no servidor.", 503);
+    mockFetchError(
+      "Rotas protegidas desativadas: FACEVISION_API_KEY não configurada no servidor.",
+      503,
+    );
     const promise = api.registerFace("img", "X");
-    await expect(promise).rejects.toThrow(/Escrita desativada no servidor/);
+    await expect(promise).rejects.toThrow(/Rotas protegidas desativadas no servidor/);
     await expect(promise).rejects.toMatchObject({ status: 503 });
     expect(hasApiKey()).toBe(true);
   });

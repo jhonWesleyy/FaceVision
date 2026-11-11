@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import cv2
 import face_recognition
 import numpy as np
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from models.schemas import (
     BoundingBox,
@@ -19,6 +19,7 @@ from models.schemas import (
     TrackingResult,
 )
 from services.face_service import ImageBGR, decode_image, encode_image
+from services.limits import limit_image_concurrency
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -206,7 +207,12 @@ def _track_fallback(img: ImageBGR) -> tuple[list[TrackedFace], ImageBGR]:
     return faces, annotated
 
 
-@router.post("/landmarks", response_model=TrackingResult, summary="Landmarks e pose da cabeça")
+@router.post(
+    "/landmarks",
+    response_model=TrackingResult,
+    summary="Landmarks e pose da cabeça",
+    dependencies=[Depends(limit_image_concurrency)],
+)
 def get_landmarks(payload: ImagePayload) -> TrackingResult:
     """Detecta os 68 landmarks faciais e estima pitch/yaw/roll da cabeça.
 
