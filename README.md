@@ -286,8 +286,20 @@ POST /api/recognition/recognize
 { "image": "<base64>", "tolerance": 0.6 }
 
 GET  /api/recognition/registered
-DELETE /api/recognition/registered/{name}
+DELETE /api/recognition/registered/{name}   # {name:path}: aceita nomes legados com "/"
+DELETE /api/recognition/registered          # apaga tudo — só pela API (exige X-API-Key)
 ```
+
+- **Cadastro:** o nome passa por `strip` + normalização Unicode NFC e é recusado (422) se ficar
+  vazio, tiver `/` ou caracteres de controle, ou passar de 100 caracteres. Formas Unicode
+  equivalentes contam como o mesmo nome (409). A foto precisa ter **exatamente um rosto**
+  (422 com mensagens distintas para nenhum rosto e para mais de um).
+- **Apagar tudo** é intencionalmente só pela API (operação destrutiva): não há botão na interface.
+- **Banco de embeddings** (`data/known_faces.json`): gravação atômica (temporário no mesmo
+  diretório + `fsync` + `os.replace`) e um `threading.Lock` coordenando carregar → alterar →
+  gravar. Por isso o backend suporta **um único processo** uvicorn (o que `make run` faz);
+  `--workers N` não é suportado. Se o arquivo estiver inválido ou corrompido, as rotas que o usam
+  respondem 500 e ele **não** é sobrescrito: corrija ou restaure o arquivo manualmente.
 
 ### Landmarks e Pose
 

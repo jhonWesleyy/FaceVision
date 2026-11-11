@@ -2,12 +2,41 @@
 
 from __future__ import annotations
 
+import json
+import unicodedata
 from typing import TYPE_CHECKING
 
+import face_recognition
+import numpy as np
 import pytest
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
+    from numpy.typing import NDArray
+
+_REGISTER = "/api/recognition/register"
+_BOX = (10, 60, 60, 10)
+
+
+def _fake_faces(monkeypatch: pytest.MonkeyPatch, n_faces: int) -> None:
+    """Simula face_recognition no router: n_faces rostos, embeddings sintéticos."""
+
+    def fake_locations(_rgb: NDArray[np.uint8]) -> list[tuple[int, int, int, int]]:
+        return [_BOX] * n_faces
+
+    def fake_encodings(
+        _rgb: NDArray[np.uint8], locations: list[tuple[int, int, int, int]]
+    ) -> list[NDArray[np.float64]]:
+        rng = np.random.default_rng(7)
+        return [rng.random(128) for _ in locations]
+
+    monkeypatch.setattr(face_recognition, "face_locations", fake_locations)
+    monkeypatch.setattr(face_recognition, "face_encodings", fake_encodings)
+
+
+def _names(client: TestClient) -> list[str]:
+    names: list[str] = client.get("/api/recognition/registered").json()["names"]
+    return names
 
 
 class TestListRegistered:
@@ -216,3 +245,246 @@ class TestRegisterDuplicate:
         )
         assert resp.status_code == 409
         assert client.get("/api/recognition/registered").json()["total"] == 1
+
+
+class TestRegisterFaceCount:
+    @pytest.mark.parametrize(
+        ("n_faces", "status", "fragment"),
+        [(0, 422, "Nenhum rosto"), (1, 200, "registrado"), (2, 422, "Mais de um rosto (2)")],
+    )
+    def test_requires_exactly_one_face(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        n_faces: int,
+        status: int,
+        fragment: str,
+    ) -> None:
+        _fake_faces(monkeypatch, n_faces)
+        resp = client.post(
+            _REGISTER, json={"image": blank_image_b64, "name": "Ana"}, headers=auth_headers
+        )
+        assert resp.status_code == status
+        body = resp.json()
+        text = body["message"] if status == 200 else body["detail"]
+        assert fragment.replace(" (2)", "") in text
+        assert _names(client) == (["Ana"] if status == 200 else [])
+
+    def test_two_faces_message_has_count(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _fake_faces(monkeypatch, 2)
+        resp = client.post(
+            _REGISTER, json={"image": blank_image_b64, "name": "Ana"}, headers=auth_headers
+        )
+        assert "(2)" in resp.json()["detail"]
+
+
+class TestRegisterNameRules:
+    @pytest.mark.parametrize(
+        ("name", "fragment"),
+        [
+            ("   ", "em branco"),
+            ("Ana/Bia", "'/'"),
+            ("Ana\nBia", "controle"),
+            ("Ana\tBia", "controle"),
+            ("A" * 101, "100"),
+        ],
+        ids=["so-espacos", "barra", "quebra-linha", "tab", "longo"],
+    )
+    def test_invalid_name_returns_422(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+        fragment: str,
+    ) -> None:
+        _fake_faces(monkeypatch, 1)
+        resp = client.post(
+            _REGISTER, json={"image": blank_image_b64, "name": name}, headers=auth_headers
+        )
+        assert resp.status_code == 422
+        msgs = " ".join(err["msg"] for err in resp.json()["detail"])
+        assert fragment in msgs
+        assert _names(client) == []
+
+    def test_name_is_stripped_and_nfc(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _fake_faces(monkeypatch, 1)
+        nfd = unicodedata.normalize("NFD", "  José  ")
+        resp = client.post(
+            _REGISTER, json={"image": blank_image_b64, "name": nfd}, headers=auth_headers
+        )
+        assert resp.status_code == 200
+        assert resp.json()["name"] == unicodedata.normalize("NFC", "José")
+        assert _names(client) == [unicodedata.normalize("NFC", "José")]
+
+    def test_equivalent_unicode_forms_conflict(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _fake_faces(monkeypatch, 1)
+        first = client.post(
+            _REGISTER,
+            json={"image": blank_image_b64, "name": unicodedata.normalize("NFC", "José")},
+            headers=auth_headers,
+        )
+        second = client.post(
+            _REGISTER,
+            json={"image": blank_image_b64, "name": unicodedata.normalize("NFD", "José")},
+            headers=auth_headers,
+        )
+        assert first.status_code == 200
+        assert second.status_code == 409
+        assert len(_names(client)) == 1
+
+    def test_legacy_nfd_name_conflicts_with_new_nfc(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        with open(tmp_faces_db, "w", encoding="utf-8") as f:
+            json.dump({unicodedata.normalize("NFD", "José"): [0.1] * 128}, f)
+        _fake_faces(monkeypatch, 1)
+        resp = client.post(
+            _REGISTER,
+            json={"image": blank_image_b64, "name": unicodedata.normalize("NFC", "José")},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 409
+
+
+class TestDeleteLegacyName:
+    @pytest.mark.parametrize("url_name", ["a/b", "a%2Fb"], ids=["literal", "codificado"])
+    def test_delete_name_with_slash(
+        self,
+        client: TestClient,
+        tmp_faces_db: str,
+        auth_headers: dict[str, str],
+        url_name: str,
+    ) -> None:
+        with open(tmp_faces_db, "w", encoding="utf-8") as f:
+            json.dump({"a/b": [0.1] * 128, "Outro": [0.2] * 128}, f)
+        resp = client.delete(f"/api/recognition/registered/{url_name}", headers=auth_headers)
+        assert resp.status_code == 200
+        assert _names(client) == ["Outro"]
+
+
+class TestCorruptedDatabase:
+    @pytest.fixture
+    def corrupted_db(self, tmp_faces_db: str) -> bytes:
+        content = b'{"Ana": [0.1, 0.2'
+        with open(tmp_faces_db, "wb") as f:
+            f.write(content)
+        return content
+
+    def _assert_untouched(self, path: str, content: bytes) -> None:
+        with open(path, "rb") as f:
+            assert f.read() == content
+
+    def test_list_returns_500(
+        self, client: TestClient, tmp_faces_db: str, corrupted_db: bytes
+    ) -> None:
+        resp = client.get("/api/recognition/registered")
+        assert resp.status_code == 500
+        assert "não será sobrescrito" in resp.json()["detail"]
+
+    def test_register_does_not_overwrite(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        corrupted_db: bytes,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _fake_faces(monkeypatch, 1)
+        resp = client.post(
+            _REGISTER, json={"image": blank_image_b64, "name": "Bia"}, headers=auth_headers
+        )
+        assert resp.status_code == 500
+        self._assert_untouched(tmp_faces_db, corrupted_db)
+
+    def test_delete_one_does_not_overwrite(
+        self,
+        client: TestClient,
+        tmp_faces_db: str,
+        corrupted_db: bytes,
+        auth_headers: dict[str, str],
+    ) -> None:
+        resp = client.delete("/api/recognition/registered/Ana", headers=auth_headers)
+        assert resp.status_code == 500
+        self._assert_untouched(tmp_faces_db, corrupted_db)
+
+    def test_delete_all_does_not_overwrite(
+        self,
+        client: TestClient,
+        tmp_faces_db: str,
+        corrupted_db: bytes,
+        auth_headers: dict[str, str],
+    ) -> None:
+        resp = client.delete("/api/recognition/registered", headers=auth_headers)
+        assert resp.status_code == 500
+        self._assert_untouched(tmp_faces_db, corrupted_db)
+
+    def test_recognize_returns_500(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        tmp_faces_db: str,
+        corrupted_db: bytes,
+    ) -> None:
+        resp = client.post("/api/recognition/recognize", json={"image": blank_image_b64})
+        assert resp.status_code == 500
+
+
+class TestWriteFailure:
+    def test_write_failure_returns_500_and_keeps_db(
+        self,
+        client: TestClient,
+        blank_image_b64: str,
+        populated_faces_db: str,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import os
+
+        with open(populated_faces_db, "rb") as f:
+            original = f.read()
+        _fake_faces(monkeypatch, 1)
+
+        def fail_replace(_src: str, _dst: str) -> None:
+            raise OSError("disco cheio (simulado)")
+
+        monkeypatch.setattr(os, "replace", fail_replace)
+        resp = client.post(
+            _REGISTER, json={"image": blank_image_b64, "name": "Bia"}, headers=auth_headers
+        )
+        assert resp.status_code == 500
+        assert "Falha ao gravar" in resp.json()["detail"]
+        with open(populated_faces_db, "rb") as f:
+            assert f.read() == original

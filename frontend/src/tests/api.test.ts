@@ -264,6 +264,28 @@ describe("api.registerFace", () => {
     mockFetchError("Nenhum rosto detectado na imagem.", 422);
     await expect(api.registerFace("semrosto", "X")).rejects.toThrow("Nenhum rosto detectado");
   });
+
+  it("422 de validação (detail em lista): mostra as mensagens do backend", async () => {
+    setApiKey(CHAVE_TESTE);
+    mockFetch(
+      {
+        detail: [
+          { type: "nome_barra", loc: ["body", "name"], msg: "O nome não pode conter '/'." },
+          { loc: ["body"], semMsg: true },
+        ],
+      },
+      422,
+    );
+    const promise = api.registerFace("img", "a/b");
+    await expect(promise).rejects.toThrow("O nome não pode conter '/'.");
+    await expect(promise).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("422 com lista sem msg: cai no status", async () => {
+    setApiKey(CHAVE_TESTE);
+    mockFetch({ detail: [{ loc: ["body"] }] }, 422);
+    await expect(api.registerFace("img", "X")).rejects.toThrow("HTTP 422");
+  });
 });
 
 describe("api.deleteRegistered", () => {

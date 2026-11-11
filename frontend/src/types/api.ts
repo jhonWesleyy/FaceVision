@@ -46,6 +46,10 @@ export interface RecognizeResult {
 export interface RegisterResult {
   success: boolean;
   message: string;
+  /**
+   * Nome como foi gravado: o backend aplica strip + NFC e recusa (422) nome vazio,
+   * com "/" ou com caracteres de controle (RegisterPayload em models/schemas.py).
+   */
   name: string;
 }
 

@@ -24,8 +24,9 @@ Regras gerais:
 Marque uma sessão como concluída somente quando seu critério de aceite for atendido. Use `[ ]` para pendente, `[~]` para em andamento e `[x]` para concluída.
 
 - [x] Sessão 1 — autenticação no frontend e proxy/Ngrok
-- [ ] Sessão 2 — armazenamento seguro e falhas do DeepFace
-- [ ] Sessão 3 — métricas, inicialização do dlib, chamadas periódicas, payloads e privacidade
+- [x] Sessão 2 — armazenamento seguro, validação do cadastro e falhas do DeepFace
+- [ ] Sessão 2B — exposição da API: leitura protegida e limite de carga
+- [ ] Sessão 3 — métricas, inicialização do dlib, chamadas periódicas, câmera, payloads e privacidade
 - [ ] Sessão final — revisão integrada e verificações completas
 
 ---
@@ -81,11 +82,11 @@ npm run build
 
 ---
 
-## Sessão 2 — Armazenamento de embeddings e falhas do DeepFace
+## Sessão 2 — Armazenamento de embeddings, validação do cadastro e falhas do DeepFace
 
 ### Objetivo
 
-Evitar perda/corrupção do banco local de embeddings e tornar explícito o resultado de falhas na análise de expressões.
+Evitar perda/corrupção do banco local de embeddings, impedir cadastros ambíguos ou impossíveis de remover e tornar explícito o resultado de falhas na análise de expressões.
 
 ### Escopo A — armazenamento de embeddings
 
@@ -94,12 +95,23 @@ Revise `backend/services/storage.py` e seus usos, especialmente em `backend/rout
 - Evitar que gravações concorrentes sobrescrevam alterações umas das outras.
 - Usar gravação atômica: arquivo temporário no mesmo diretório, gravação completa e substituição do destino somente ao final; sincronizar os dados quando apropriado.
 - Escolher e documentar sincronização compatível com o servidor ASGI e o modelo de execução adotado. Se necessário, tornar a sequência de leitura-modificação-gravação uma operação coordenada, não apenas proteger a gravação final.
+  - **Decisão do planejamento:** o modelo suportado é **um único processo** uvicorn (é o que `make run` faz). As rotas são `def` síncronas e rodam no threadpool, então um `threading.Lock` de módulo envolvendo toda a sequência carregar → alterar → gravar basta. Gravação com arquivo temporário no mesmo diretório + `flush` + `os.fsync` + `os.replace`. Vários workers **não** são suportados; documentar isso no README em vez de implementar trava entre processos.
 - Validar JSON, nomes, dimensão 128 dos embeddings, conversão para `float64` e valores finitos.
 - Não sobrescrever automaticamente banco inválido ou corrompido. Retornar erro controlado e registrar diagnóstico sem expor dados biométricos.
 - Manter compatibilidade com arquivos atuais que sejam válidos.
 - Adicionar testes para arquivo corrompido, dados inválidos, falha de gravação e operações concorrentes relevantes.
 
-### Escopo B — análise de expressões
+### Escopo B — validação do cadastro (achados da revisão de 2026-11-10)
+
+Revise `backend/models/schemas.py`, `backend/routers/recognition.py` e o `RegisterModal`.
+
+- **Nomes:** normalizar com `strip()` e Unicode NFC antes de validar e comparar (evita "José" duplicado em duas formas). Recusar com 422: nome vazio após o `strip`, caracteres de controle e `/`. Manter o limite de 100 caracteres. A regra fica num único lugar (validador Pydantic) e a mensagem é clara em português.
+- **Remoção de nomes legados:** trocar a rota para `DELETE /registered/{name:path}`, para que um nome antigo com `/` (cadastrado antes da regra) ainda possa ser removido. O carregamento do banco aceita esses nomes legados; só o cadastro novo aplica a regra.
+- **"Apagar tudo":** `DELETE /registered` continua só na API (operação destrutiva, protegida por chave). Não criar botão na interface; documentar no README.
+- **Rosto único no cadastro:** `register_face` hoje usa `encodings[0]` (rosto arbitrário). Recusar com 422 quando não houver exatamente um rosto, com mensagens distintas para "nenhum rosto" e "mais de um rosto". Confirmar que o `RegisterModal` mostra o `detail` recebido.
+- Testes: nome só com espaços, com `/`, com caractere de controle e em formas Unicode equivalentes (409 na segunda); remoção de nome legado com `/`; cadastro com 0, 1 e 2 rostos (mockando `face_recognition`).
+
+### Escopo C — análise de expressões
 
 Revise `backend/routers/expressions.py`.
 
@@ -108,7 +120,7 @@ Revise `backend/routers/expressions.py`.
 - Em falha do DeepFace, usar o fallback heurístico, se disponível, e identificar corretamente método e resultado.
 - Se não houver fallback utilizável, responder com erro HTTP adequado e mensagem segura.
 - Registrar detalhes técnicos usando logger, sem imagem, Base64 ou dados biométricos.
-- Adicionar testes para DeepFace ausente, exceção durante análise, fallback e resposta de sucesso.
+- Adicionar testes para DeepFace ausente, exceção durante análise, fallback e resposta de sucesso. O `deepface` não é instalado pelo `uv sync` padrão: os testes simulam o módulo (monkeypatch em `DEEPFACE_AVAILABLE` e `_DeepFace`), sem instalar TensorFlow.
 
 ### Critérios de aceite
 
@@ -116,8 +128,9 @@ Revise `backend/routers/expressions.py`.
 - Atualizações simultâneas não são perdidas silenciosamente no processo suportado.
 - Dados inválidos não são aceitos nem sobrescritos automaticamente.
 - Respostas não dizem que DeepFace foi usado quando o fallback foi aplicado.
+- Cadastro recusa nomes inválidos e fotos sem exatamente um rosto; nomes legados com `/` podem ser removidos.
 - Logs ajudam a diagnosticar falhas sem conter dados sensíveis.
-- `make check` passa em `backend/`.
+- `make check` passa em `backend/`; se o frontend for alterado, `npm run check` também passa.
 
 ### Verificações
 
@@ -127,13 +140,55 @@ Em `backend/`:
 make check
 ```
 
+Em `frontend/`, se algum arquivo dele mudar:
+
+```bash
+npm run check
+```
+
 ---
 
-## Sessão 3 — Métricas, dlib, chamadas periódicas, payloads e privacidade
+## Sessão 2B — Exposição da API: leitura protegida e limite de carga
 
 ### Objetivo
 
-Resolver os demais pontos de atenção sem misturar esta sessão às alterações de autenticação, armazenamento ou DeepFace.
+Fechar o que fica exposto quando a URL do Ngrok está ativa: dados biométricos legíveis sem chave e rotas pesadas sem nenhum limite.
+
+### Contexto
+
+Hoje `GET /api/recognition/registered` e `POST /api/recognition/recognize` não exigem chave. Com o túnel ligado, qualquer pessoa com a URL lista os nomes cadastrados e identifica pessoas enviando uma foto. Todas as rotas de imagem rodam dlib/OpenCV em CPU sem limite de chamadas.
+
+### Decisões do planejamento (o usuário pode vetar antes de executar)
+
+- **Leitura biométrica protegida:** `GET /registered` e `POST /recognize` passam a exigir `X-API-Key`, com a mesma regra de falha fechada (503 sem chave no servidor, 401 sem chave ou com chave errada). Detecção, landmarks e expressões continuam abertas: não leem dados armazenados.
+- **Limite por concorrência, não por IP:** atrás do proxy do Vite e do Ngrok todo cliente chega como `127.0.0.1`, então limite por IP não funciona, e confiar em `X-Forwarded-For` sem validação permite burlar. Usar um semáforo global para as rotas de imagem: aquisição sem espera; ocupado → **429** com `Retry-After`. Máximo configurável por `FACEVISION_MAX_CONCURRENT` (padrão 2), documentado no `.env.example`.
+
+### Escopo
+
+- Backend: aplicar `require_api_key` nas duas rotas de leitura; criar a dependência de concorrência em `services/` e aplicá-la às cinco rotas de imagem; testes de 401/503 nas leituras e de 429 com o semáforo cheio.
+- Frontend: `auth: true` em `listRegistered` e `recognizeFaces`. O `FaceList` hoje engole erros e mostra lista vazia: sem chave ou com 401, mostrar orientação para configurar a chave em vez de "Nenhum rosto registrado". Os botões de reconhecimento orientam quando falta chave. No modo contínuo, 429 descarta o quadro em silêncio (sem piscar erro na tela).
+- Mensagem para 429 em `messageFor`.
+- README: tabela de rotas indicando quais exigem chave; seção do Ngrok avisando o que fica exposto.
+- Testes no frontend: header presente nas novas rotas protegidas, ausência de chamada sem chave, estado do `FaceList` sem chave, tratamento de 429.
+
+### Critérios de aceite
+
+- Sem chave, nenhuma rota que leia nomes ou embeddings responde com dados.
+- Com mais requisições simultâneas que o limite, as excedentes recebem 429 e o servidor continua respondendo.
+- A interface não mostra "nenhum rosto registrado" quando o motivo real é falta de chave.
+- `make check`, `npm run check` e `npm run build` passam.
+
+### Dependência
+
+A Sessão 3 (Escopo C) evita disparar um quadro com o anterior pendente, o que reduz os 429 do modo contínuo. As duas mudanças são independentes; esta sessão só precisa tratar o 429.
+
+---
+
+## Sessão 3 — Métricas, dlib, chamadas periódicas, câmera, payloads e privacidade
+
+### Objetivo
+
+Resolver os demais pontos de atenção sem misturar esta sessão às alterações de autenticação, armazenamento, DeepFace ou exposição da API.
 
 ### Escopo A — semântica dos indicadores
 
@@ -151,12 +206,13 @@ Resolver os demais pontos de atenção sem misturar esta sessão às alteraçõe
 - Exponha o estado de disponibilidade de forma compreensível, sem revelar caminhos locais sensíveis.
 - Adicione testes para modelo ausente e falha de inicialização.
 
-### Escopo C — modo contínuo de análise
+### Escopo C — modo contínuo de análise e ciclo de vida da câmera
 
 - Evite disparar nova análise enquanto a requisição anterior estiver pendente.
 - Evite que respostas antigas sobrescrevam resultados mais recentes.
 - Ao parar a câmera, desativar o modo contínuo ou desmontar a página, ignore/cancele resultados obsoletos e libere o estado de carregamento corretamente.
-- Adicione testes para chamadas concorrentes, ordenação de respostas e encerramento do modo contínuo.
+- **Câmera órfã:** em `useCamera.start()`, se o componente desmontar (troca de aba) ou `stop()` for chamado enquanto `getUserMedia` está pendente, o stream criado depois nunca é parado e a câmera fica ligada. Ao resolver, verificar se a captura ainda é desejada (ref de montagem ou contador de geração) e, se não for, parar as tracks na hora. O mesmo vale se `video.play()` falhar.
+- Adicione testes para chamadas concorrentes, ordenação de respostas, encerramento do modo contínuo e para o stream que chega depois do desmonte (as tracks recebem `stop()`).
 
 ### Escopo D — limites de payload
 
@@ -175,6 +231,7 @@ Resolver os demais pontos de atenção sem misturar esta sessão às alteraçõe
 - A interface não exibe os indicadores como probabilidades calibradas.
 - Falhas de inicialização do dlib são observáveis e o fallback permanece funcional.
 - O modo contínuo não acumula chamadas nem aplica respostas obsoletas.
+- Nenhum caminho deixa a câmera ligada depois de parar ou trocar de aba.
 - Limites de payload e mensagens têm cobertura de testes.
 - Documentação explica o armazenamento biométrico e suas limitações sem promessas não implementadas.
 - `make check` em `backend/`, `npm run check` e `npm run build` passam.
@@ -205,6 +262,10 @@ Revisar o conjunto de alterações das sessões anteriores, detectar inconsistê
 - Confirmar que não houve enfraquecimento de lint, mypy, TypeScript ou testes.
 - Corrigir problemas encontrados que pertençam ao escopo deste plano; se uma correção exigir decisão de produto, registrar a pendência em vez de inventar comportamento.
 - Não iniciar funcionalidades novas nem refatorações sem relação com os objetivos.
+- **Documentação defasada (revisão de 2026-11-10):**
+  - README: alinhar as versões das tabelas de stack com `package.json` e `pyproject.toml` (hoje cita Vite 5.4 e Vitest 2.1; o projeto usa Vite 7.3 e Vitest 4.1), Python 3.12 e a contagem real de testes.
+  - Licença: o README exibe selo MIT, mas não há `LICENSE`. **Decisão do usuário:** confirmar MIT (e o nome do titular) para criar o arquivo; sem confirmação, remover o selo. Não inventar o titular.
+  - Absorver a Etapa 7 do `PLANO-CORRECOES.md` e marcá-la lá ao final.
 
 ### Critérios de aceite
 
@@ -234,7 +295,7 @@ npm run build
 
 Registre abaixo decisões que afetem sessões futuras, verificações que não puderam ser executadas, bloqueios e riscos aceitos. Não registre chaves, imagens, Base64 ou embeddings.
 
-### Sessão 1 (concluída em 2026-11-10, sem commit)
+### Sessão 1 (concluída em 2026-11-10, commit `63bea24`)
 
 Decisões:
 - Para o aceite (`npm run check` verde) foi preciso incluir a base da Etapa 5 do
@@ -258,3 +319,55 @@ Pendências e riscos aceitos:
   override fora do semver declarado. Revisar quando sair `typescript-eslint` estável > 8.72.2.
 - Teste real no celular via `ngrok http 5173` (aceite da Etapa 6) não foi executado: é manual.
 - Sugestão (não aplicada): registrar a armadilha do webstorage do Node 25+ no `CLAUDE.md`.
+
+### Sessão 2 (concluída em 2026-11-11, sem commit)
+
+Decisões:
+- Armazenamento (`services/storage.py`): `edit_known_faces()` (context manager) faz
+  carregar → alterar → gravar sob um `threading.Lock` de módulo; exceção dentro do bloco não
+  grava. Gravação atômica: `NamedTemporaryFile` no mesmo diretório + `flush` + `os.fsync` +
+  `os.replace` + `fsync` do diretório (melhor esforço); em falha o temporário é apagado. O
+  arquivo novo nasce com permissão 0600 (antes seguia a umask). Só um processo uvicorn é
+  suportado (documentado no README e na docstring).
+- Validação na leitura: raiz objeto, nome texto não vazio (legados com `/` aceitos sem
+  normalizar), 128 números finitos (sem `bool`) convertidos para `float64`. Falha gera
+  `FacesDatabaseError`; handler em `main.py` responde **500** com mensagem segura (distinta para
+  falha de gravação, `FacesDatabaseWriteError`). Log só com caminho, tipo do erro e índice da
+  entrada. Banco inválido nunca é sobrescrito, **inclusive pelo `DELETE /registered`**.
+- Cadastro: `field_validator` em `RegisterPayload.name` (strip + NFC; vazio, `/`, categoria
+  Unicode `Cc` e >100 após normalizar → 422 via `PydanticCustomError`, mensagem em pt-BR). O
+  409 compara com os nomes existentes também em strip + NFC (pega legado em outra forma).
+  Detecção e embedding rodam fora da trava; a checagem de duplicata é refeita sob a trava.
+  Exatamente um rosto: `face_locations` → 0 ou >1 dão 422 com mensagens distintas.
+- `DELETE /registered/{name:path}` remove por nome **exato** (literal ou `%2F`).
+- Frontend: `readDetail` junta os `msg` quando `detail` é lista (422 do Pydantic), senão o
+  modal mostraria "HTTP 422". Formato dos schemas não mudou; `types/api.ts` só ganhou comentário.
+- Expressões: `_analyze_deepface` não captura exceções e valida o formato da resposta
+  (`DeepFaceResultError`); `face_confidence <= 0` = sem rosto (lista vazia, método DeepFace).
+  Falha do DeepFace → `logger.warning` só com o tipo da exceção e heurística com
+  `method_used = "Heurística OpenCV (DeepFace falhou nesta imagem)"` e `method="heuristic"`.
+  Heurística falhando → 500 "Não foi possível analisar as expressões desta imagem.".
+  Saíram os dois `# type: ignore` do parse.
+
+Verificações (2026-11-11): `make check` em `backend/` — ruff ok, mypy ok (23 arquivos), 162
+testes passando; `npm run check` em `frontend/` — tsc ok, eslint ok, 79 testes passando. O teste
+de concorrência (20 threads) foi conferido falhando com a trava trocada por `nullcontext`.
+
+Pendências:
+- Tabela de testes do README está defasada (contagens antigas, sem `test_storage.py`) → Sessão final.
+- Comportamento com o DeepFace real (formato de `face_confidence` sem rosto) só foi testado com
+  simulação; vale conferir manualmente se o extra `expressions` for instalado.
+
+### Revisão do plano (2026-11-11)
+
+Itens incorporados a partir da análise de 2026-11-10:
+- Leitura aberta e falta de limite de carga → nova **Sessão 2B**.
+- Nomes com `/`, só com espaços e "apagar tudo" → Sessão 2, Escopo B.
+- Cadastro com mais de um rosto → Sessão 2, Escopo B.
+- Câmera órfã no `useCamera.start()` → Sessão 3, Escopo C.
+- README defasado e `LICENSE` ausente → Sessão final.
+- `PLANO-CORRECOES.md`: etapas 0 a 4 marcadas conforme os commits; o status da Sessão 1 aqui foi corrigido.
+
+Decisões pendentes do usuário:
+- Sessão 2B: confirmar leitura biométrica protegida por chave e o limite de concorrência padrão (2).
+- Sessão final: licença (MIT e titular) ou remoção do selo.

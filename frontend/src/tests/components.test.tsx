@@ -284,6 +284,29 @@ describe("RegisterModal com chave de API", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/já está registrado/i);
   });
 
+  it("422 de nome inválido: mostra a mensagem de validação do backend", async () => {
+    setApiKey(CHAVE_TESTE);
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: (): Promise<object> =>
+        Promise.resolve({
+          detail: [{ loc: ["body", "name"], msg: "O nome não pode conter '/'." }],
+        }),
+    });
+    render(<RegisterModal {...props} />);
+    preencherERegistrar();
+    expect(await screen.findByRole("alert")).toHaveTextContent("O nome não pode conter '/'.");
+  });
+
+  it("422 com mais de um rosto: mostra o detail do backend", async () => {
+    setApiKey(CHAVE_TESTE);
+    mockFetchError(422, "Mais de um rosto detectado (2). Envie uma foto com apenas uma pessoa.");
+    render(<RegisterModal {...props} />);
+    preencherERegistrar();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Mais de um rosto detectado/);
+  });
+
   it("503: explica que a escrita está desativada no servidor", async () => {
     setApiKey(CHAVE_TESTE);
     mockFetchError(503, "Escrita desativada: FACEVISION_API_KEY não configurada no servidor.");

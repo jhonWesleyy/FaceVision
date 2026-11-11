@@ -1,6 +1,9 @@
 """Schemas Pydantic compartilhados entre os módulos do FaceVision."""
 
-from pydantic import BaseModel, Field
+import unicodedata
+
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 # ── Compartilhados ────────────────────────────────────────────────────────────
 
@@ -52,11 +55,40 @@ class DetectionResult(BaseModel):
 # ── Recognition ──────────────────────────────────────────────────────────────
 
 
+# Limite do nome no cadastro (aplicado também depois da normalização)
+MAX_NAME_CHARS = 100
+
+
 class RegisterPayload(BaseModel):
     """Payload para registrar um novo rosto."""
 
     image: str = Field(..., max_length=MAX_IMAGE_B64_CHARS, description="Imagem em Base64.")
-    name: str = Field(..., min_length=1, max_length=100, description="Nome da pessoa.")
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_NAME_CHARS,
+        description="Nome da pessoa (sem '/', sem caracteres de controle).",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _normalize_name(cls, value: str) -> str:
+        """Normaliza (strip + NFC) e valida o nome. Única fonte da regra de nomes."""
+        name = unicodedata.normalize("NFC", value.strip())
+        if not name:
+            raise PydanticCustomError("nome_vazio", "Informe um nome (não pode ficar em branco).")
+        if len(name) > MAX_NAME_CHARS:
+            raise PydanticCustomError(
+                "nome_longo", f"O nome pode ter no máximo {MAX_NAME_CHARS} caracteres."
+            )
+        if "/" in name:
+            raise PydanticCustomError("nome_barra", "O nome não pode conter '/'.")
+        if any(unicodedata.category(c) == "Cc" for c in name):
+            raise PydanticCustomError(
+                "nome_controle",
+                "O nome não pode conter caracteres de controle (como quebra de linha ou tab).",
+            )
+        return name
 
 
 class RecognizePayload(BaseModel):

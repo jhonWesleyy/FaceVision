@@ -2,10 +2,12 @@
 
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from routers import detection, expressions, recognition, tracking
+from services.storage import FacesDatabaseError, FacesDatabaseWriteError
 
 _DEFAULT_ORIGINS = "http://localhost:5173"
 
@@ -29,6 +31,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(FacesDatabaseError)
+def faces_database_error_handler(_request: Request, exc: FacesDatabaseError) -> JSONResponse:
+    """Responde 500 com mensagem segura; o diagnóstico já foi para o log em storage."""
+    if isinstance(exc, FacesDatabaseWriteError):
+        detail = "Falha ao gravar o banco de rostos. Nenhuma alteração foi aplicada."
+    else:
+        detail = (
+            "Banco de rostos inválido ou ilegível no servidor. "
+            "Corrija ou restaure o arquivo; ele não será sobrescrito automaticamente."
+        )
+    return JSONResponse(status_code=500, content={"detail": detail})
+
 
 app.include_router(detection.router, prefix="/api/detection", tags=["detection"])
 app.include_router(recognition.router, prefix="/api/recognition", tags=["recognition"])

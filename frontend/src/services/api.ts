@@ -103,12 +103,26 @@ function messageFor(status: number, detail: string | null): string {
   }
 }
 
-/** Extrai `detail` (string) do corpo de erro, sem confiar no formato. */
+/**
+ * Junta os `msg` da lista que o FastAPI devolve em erros de validação (422 do
+ * Pydantic, ex.: nome inválido no cadastro). Itens fora do formato são ignorados.
+ */
+function validationMessages(detail: unknown[]): string | null {
+  const msgs = detail.flatMap((item) =>
+    typeof item === "object" && item !== null && "msg" in item && typeof item.msg === "string"
+      ? [item.msg]
+      : [],
+  );
+  return msgs.length > 0 ? msgs.join(" ") : null;
+}
+
+/** Extrai `detail` (string ou lista de validação) do corpo de erro, sem confiar no formato. */
 async function readDetail(res: Response): Promise<string | null> {
   try {
     const body: unknown = await res.json();
     if (typeof body === "object" && body !== null && "detail" in body) {
       const { detail } = body;
+      if (Array.isArray(detail)) return validationMessages(detail);
       return typeof detail === "string" && detail !== "" ? detail : null;
     }
   } catch {

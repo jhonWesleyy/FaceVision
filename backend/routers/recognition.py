@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 import cv2
 import face_recognition
 import numpy as np
@@ -19,7 +21,7 @@ from models.schemas import (
 )
 from services.auth import require_api_key
 from services.face_service import decode_image, encode_image
-from services.storage import FaceEncoding, load_known_faces, save_known_faces
+from services.storage import FaceEncoding, edit_known_faces, load_known_faces
 
 router = APIRouter()
 
@@ -37,34 +39,58 @@ _COLOR_UNKNOWN: tuple[int, int, int] = (0, 80, 255)
 def register_face(payload: RegisterPayload) -> RegisterResult:
     """Registra um novo rosto associado a um nome no banco de embeddings.
 
-    Nome já cadastrado retorna 409: o rosto existente nunca é sobrescrito.
+    O nome já chega normalizado (strip + NFC) pelo schema. Nome já cadastrado — inclusive
+    um legado gravado em outra forma Unicode — retorna 409: o rosto existente nunca é
+    sobrescrito. A foto precisa ter exatamente um rosto (422 com mensagens distintas).
     """
-    known = load_known_faces()
-    if payload.name in known:
-        raise HTTPException(
-            status_code=409,
-            detail=f"'{payload.name}' já está registrado. Remova antes de registrar de novo.",
-        )
+    name = payload.name
+    # Pré-checagem sem trava: evita processar a imagem à toa.
+    _ensure_name_available(name, load_known_faces())
 
     try:
         img = decode_image(payload.image)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Imagem inválida: {exc}") from exc
 
+    # Detecção e embedding (pesados) ficam fora da trava do banco.
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb)
+    locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)
 
-    if not encodings:
+    if not locations:
         raise HTTPException(status_code=422, detail="Nenhum rosto detectado na imagem.")
+    if len(locations) > 1:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Mais de um rosto detectado ({len(locations)}). "
+                "Envie uma foto com apenas uma pessoa."
+            ),
+        )
 
-    known[payload.name] = encodings[0]
-    save_known_faces(known)
+    encodings: list[FaceEncoding] = face_recognition.face_encodings(rgb, locations)
+    if len(encodings) != 1:
+        raise HTTPException(status_code=422, detail="Não foi possível extrair o rosto da imagem.")
+
+    with edit_known_faces() as known:
+        # Re-checa sob a trava: outro cadastro do mesmo nome pode ter terminado antes.
+        _ensure_name_available(name, known)
+        known[name] = encodings[0]
 
     return RegisterResult(
         success=True,
-        message=f"Rosto de '{payload.name}' registrado com sucesso!",
-        name=payload.name,
+        message=f"Rosto de '{name}' registrado com sucesso!",
+        name=name,
     )
+
+
+def _ensure_name_available(name: str, known: dict[str, FaceEncoding]) -> None:
+    """Levanta 409 se o nome (comparado em strip + NFC) já estiver cadastrado."""
+    existing = {unicodedata.normalize("NFC", k.strip()) for k in known}
+    if name in existing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"'{name}' já está registrado. Remova antes de registrar de novo.",
+        )
 
 
 @router.post("/recognize", response_model=RecognizeResult, summary="Reconhecer rostos")
@@ -145,20 +171,21 @@ def list_registered() -> RegisteredList:
 
 
 @router.delete(
-    "/registered/{name}",
+    "/registered/{name:path}",
     response_model=DeleteResult,
     summary="Remover rosto registrado",
     dependencies=[Depends(require_api_key)],
 )
 def delete_registered(name: str) -> DeleteResult:
-    """Remove um rosto registrado pelo nome."""
-    known = load_known_faces()
+    """Remove um rosto registrado pelo nome exato.
 
-    if name not in known:
-        raise HTTPException(status_code=404, detail=f"'{name}' não encontrado.")
-
-    del known[name]
-    save_known_faces(known)
+    A rota usa ``{name:path}`` para que nomes legados com ``/`` (cadastrados antes da
+    validação atual) também possam ser removidos.
+    """
+    with edit_known_faces() as known:
+        if name not in known:
+            raise HTTPException(status_code=404, detail=f"'{name}' não encontrado.")
+        del known[name]
 
     return DeleteResult(success=True, message=f"'{name}' removido com sucesso.")
 
@@ -170,6 +197,10 @@ def delete_registered(name: str) -> DeleteResult:
     dependencies=[Depends(require_api_key)],
 )
 def clear_all_registered() -> DeleteResult:
-    """Remove todos os rostos registrados."""
-    save_known_faces({})
+    """Remove todos os rostos registrados (só pela API; não há botão na interface).
+
+    Um banco inválido é recusado (500) em vez de sobrescrito.
+    """
+    with edit_known_faces() as known:
+        known.clear()
     return DeleteResult(success=True, message="Todos os rostos foram removidos.")

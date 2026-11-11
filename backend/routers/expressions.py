@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 import cv2
@@ -15,7 +16,19 @@ from services.face_service import ImageBGR, decode_image, encode_image
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
+
+_METHOD_DEEPFACE = "DeepFace (deep learning)"
+_METHOD_HEURISTIC = "Heurística OpenCV (instale deepface para maior precisão)"
+_METHOD_FALLBACK = "Heurística OpenCV (DeepFace falhou nesta imagem)"
+_ANALYSIS_FAILED = "Não foi possível analisar as expressões desta imagem."
+
+
+class DeepFaceResultError(Exception):
+    """Resposta do DeepFace com formato inesperado (tratada como erro do modelo)."""
+
 
 # ── DeepFace opcional ─────────────────────────────────────────────────────────
 try:
@@ -48,51 +61,77 @@ _COLORS: dict[str, tuple[int, int, int]] = {
 }
 
 
+def _as_str_dict(value: object, field: str) -> dict[str, object]:
+    if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
+        raise DeepFaceResultError(f"campo '{field}' ausente ou inválido")
+    return value
+
+
+def _region_int(region: dict[str, object], key: str) -> int:
+    value = region.get(key, 0)
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise DeepFaceResultError(f"região '{key}' inválida")
+    return int(value)
+
+
+def _parse_deepface_face(face_data: object) -> ExpressionResult | None:
+    """Converte uma entrada do DeepFace; None quando não há rosto de fato.
+
+    Com ``enforce_detection=False`` o DeepFace devolve a imagem inteira com
+    ``face_confidence`` 0 quando o detector não acha rosto: isso é "sem rosto", não erro.
+    """
+    data = _as_str_dict(face_data, "face")
+
+    face_confidence = data.get("face_confidence")
+    if isinstance(face_confidence, int | float) and face_confidence <= 0:
+        return None
+
+    raw_emotions = _as_str_dict(data.get("emotion"), "emotion")
+    scores_pt: dict[str, float] = {}
+    for key, value in raw_emotions.items():
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            raise DeepFaceResultError("score de emoção inválido")
+        scores_pt[_LABELS_PT.get(key, key)] = min(max(round(float(value) / 100.0, 3), 0.0), 1.0)
+
+    dominant = _LABELS_PT.get(str(data.get("dominant_emotion", "neutral")), "Neutro")
+    region = _as_str_dict(data.get("region", {}), "region")
+    x, y = _region_int(region, "x"), _region_int(region, "y")
+    w, h = _region_int(region, "w"), _region_int(region, "h")
+
+    return ExpressionResult(
+        expression=dominant,
+        scores=scores_pt,
+        confidence=scores_pt.get(dominant, 0.0),
+        method="deepface",
+        face_box=BoundingBox(top=y, left=x, bottom=y + h, right=x + w),
+    )
+
+
 def _analyze_deepface(img: ImageBGR) -> list[ExpressionResult]:
-    """Analisa expressões usando DeepFace (VGG-Face / ArcFace).
+    """Analisa expressões usando DeepFace.
+
+    Não captura exceções: quem chama decide entre fallback e erro HTTP.
 
     Args:
         img: Imagem BGR de entrada.
 
     Returns:
-        Lista de ExpressionResult com scores normalizados.
+        Lista de ExpressionResult (vazia se não houver rosto).
+
+    Raises:
+        DeepFaceResultError: resposta em formato inesperado.
+        Exception: qualquer erro do próprio DeepFace/TensorFlow.
     """
+    analysis: object = _DeepFace.analyze(
+        img, actions=["emotion"], enforce_detection=False, silent=True
+    )
+    entries = analysis if isinstance(analysis, list) else [analysis]
+
     results: list[ExpressionResult] = []
-
-    try:
-        analysis: list[dict[str, object]] = _DeepFace.analyze(
-            img, actions=["emotion"], enforce_detection=False, silent=True
-        )
-        if not isinstance(analysis, list):
-            analysis = [analysis]
-
-        for face_data in analysis:
-            raw_emotions: dict[str, float] = face_data.get("emotion", {})  # type: ignore[assignment]
-            scores_pt = {_LABELS_PT.get(k, k): round(v / 100.0, 3) for k, v in raw_emotions.items()}
-            dominant_en: str = str(face_data.get("dominant_emotion", "neutral"))
-            dominant = _LABELS_PT.get(dominant_en, "Neutro")
-            confidence = scores_pt.get(dominant, 0.0)
-
-            region: dict[str, int] = face_data.get("region", {})  # type: ignore[assignment]
-            box = BoundingBox(
-                top=region.get("y", 0),
-                left=region.get("x", 0),
-                bottom=region.get("y", 0) + region.get("h", 0),
-                right=region.get("x", 0) + region.get("w", 0),
-            )
-
-            results.append(
-                ExpressionResult(
-                    expression=dominant,
-                    scores=scores_pt,
-                    confidence=confidence,
-                    method="deepface",
-                    face_box=box,
-                )
-            )
-    except Exception:
-        pass
-
+    for face_data in entries:
+        parsed = _parse_deepface_face(face_data)
+        if parsed is not None:
+            results.append(parsed)
     return results
 
 
@@ -138,6 +177,15 @@ def _analyze_heuristic(img: ImageBGR) -> list[ExpressionResult]:
     return results
 
 
+def _run_heuristic(img: ImageBGR) -> list[ExpressionResult]:
+    """Executa a heurística; se ela também falhar, responde 500 com mensagem segura."""
+    try:
+        return _analyze_heuristic(img)
+    except Exception as exc:  # sem fallback utilizável: erro HTTP controlado
+        logger.error("Heurística de expressões falhou (%s).", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=_ANALYSIS_FAILED) from exc
+
+
 def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
     """Desenha expressões detectadas na imagem.
 
@@ -175,8 +223,10 @@ def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
 def analyze_expressions(payload: ImagePayload) -> ExpressionsResponse:
     """Classifica expressões faciais em 7 categorias (Feliz, Triste, Raiva, etc.).
 
-    Usa DeepFace quando disponível; fallback heurístico via OpenCV caso contrário.
-    Instale ``deepface`` e ``tf-keras`` para maior precisão.
+    Usa DeepFace quando disponível. Se ele não estiver instalado ou falhar nesta imagem,
+    aplica a heurística via OpenCV e diz isso em ``method_used`` e em ``method`` de cada
+    rosto. Sem fallback utilizável, responde 500. Instale ``deepface`` e ``tf-keras``
+    para maior precisão.
     """
     try:
         img = decode_image(payload.image)
@@ -184,11 +234,19 @@ def analyze_expressions(payload: ImagePayload) -> ExpressionsResponse:
         raise HTTPException(status_code=400, detail=f"Imagem inválida: {exc}") from exc
 
     if DEEPFACE_AVAILABLE:
-        faces = _analyze_deepface(img)
-        method_used = "DeepFace (deep learning)"
+        try:
+            faces = _analyze_deepface(img)
+            method_used = _METHOD_DEEPFACE
+        except Exception as exc:  # DeepFace/TensorFlow lançam tipos variados
+            # Só o tipo: a mensagem pode carregar detalhes da entrada.
+            logger.warning(
+                "DeepFace falhou (%s); usando heurística como fallback.", type(exc).__name__
+            )
+            faces = _run_heuristic(img)
+            method_used = _METHOD_FALLBACK
     else:
-        faces = _analyze_heuristic(img)
-        method_used = "Heurística OpenCV (instale deepface para maior precisão)"
+        faces = _run_heuristic(img)
+        method_used = _METHOD_HEURISTIC
 
     annotated = _annotate(img, faces)
 
