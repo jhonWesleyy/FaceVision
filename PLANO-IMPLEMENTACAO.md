@@ -26,7 +26,7 @@ Marque uma sessão como concluída somente quando seu critério de aceite for at
 - [x] Sessão 1 — autenticação no frontend e proxy/Ngrok
 - [x] Sessão 2 — armazenamento seguro, validação do cadastro e falhas do DeepFace
 - [x] Sessão 2B — exposição da API: leitura protegida e limite de carga
-- [ ] Sessão 3 — métricas, inicialização do dlib, chamadas periódicas, câmera, payloads e privacidade
+- [ ] Sessão 3 — métricas, pose da cabeça, dlib, chamadas periódicas, câmera, payloads e privacidade
 - [ ] Sessão final — revisão integrada e verificações completas
 
 ---
@@ -184,7 +184,7 @@ A Sessão 3 (Escopo C) evita disparar um quadro com o anterior pendente, o que r
 
 ---
 
-## Sessão 3 — Métricas, dlib, chamadas periódicas, câmera, payloads e privacidade
+## Sessão 3 — Métricas, pose da cabeça, dlib, chamadas periódicas, câmera, payloads e privacidade
 
 ### Objetivo
 
@@ -192,7 +192,7 @@ Resolver os demais pontos de atenção sem misturar esta sessão às alteraçõe
 
 ### Escopo A — semântica dos indicadores
 
-- Revise os valores chamados `confidence` na detecção Haar e no reconhecimento.
+- Revise os valores chamados `confidence` na detecção Haar e no reconhecimento, e os `scores` fixos da heurística de expressões (0,6/0,2/0,2 escolhidos por brilho e contraste), que a interface hoje mostra como porcentagem de confiança.
 - Não os apresente como probabilidades calibradas.
 - Na detecção, renomeie ou documente o valor como heurística relacionada ao tamanho, preservando compatibilidade quando razoável.
 - No reconhecimento, explique que o valor deriva da distância entre embeddings e não é probabilidade de identidade correta.
@@ -205,6 +205,39 @@ Resolver os demais pontos de atenção sem misturar esta sessão às alteraçõe
 - Preserve o fallback de detecção quando os landmarks não estiverem disponíveis.
 - Exponha o estado de disponibilidade de forma compreensível, sem revelar caminhos locais sensíveis.
 - Adicione testes para modelo ausente e falha de inicialização.
+
+### Escopo B2 — pose da cabeça: pitch deslocado em 180° (bug confirmado em 2026-11-11)
+
+Confirmado rodando o backend com fotos reais: todo rosto frontal sai com
+`pitch` perto de ±180° e `direction = "Olhando para cima"` (ex.: retrato frontal → pitch 166°;
+outros retratos frontais → 152,9° e 175,2°/−175,0°). O `yaw` está coerente (inverte o sinal em
+imagem espelhada); só o `pitch` está errado.
+
+- **Causa confirmada em 2026-11-22** (simulação com `cv2.projectPoints`): `_MODEL_POINTS_3D` usa
+  Y para cima e Z para fora do rosto, enquanto a câmera do OpenCV usa Y para baixo e Z para a
+  frente. Rosto frontal sintético → código atual devolve pitch −180°. Convertendo o modelo para a
+  convenção da câmera (multiplicar por `diag(1, −1, −1)`), o frontal dá 0/0/0 e "Frente".
+- **Atenção ao sinal depois da conversão:** na mesma simulação, uma cabeça olhando para cima
+  (queixo se afastando da câmera) sai com pitch −20° e rótulo "Olhando para baixo". Só converter
+  o modelo inverte o rótulo; é preciso definir o sinal de pitch e yaw e alinhar as faixas de
+  `direction` a ele.
+- Corrigir de forma fundamentada (ex.: espelhar o Y do modelo 3D ou normalizar os ângulos
+  extraídos), sem "−180 no final" sem justificativa escrita no código.
+- Validar também as faixas de `direction` depois da correção: com pitch correto, "Olhando para
+  cima/baixo" e "Virado para esquerda/direita" precisam corresponder ao movimento real
+  (atenção ao sinal do yaw: a convenção atual chama yaw > 15 de "esquerda" — conferir com a
+  simulação e documentar qual referencial vale, o da pessoa ou o do espectador).
+- **Teste sem fotos no repositório:** gerar os 6 pontos 2D com `cv2.projectPoints` a partir de um
+  rosto sintético **definido no teste, na convenção da câmera** (queixo abaixo do nariz na imagem,
+  nariz mais perto da câmera). **Não** projetar o próprio `_MODEL_POINTS_3D`: com rotação
+  identidade isso gera um rosto de cabeça para baixo que o código atual aceita como "Frente"
+  (verificado), ou seja, o teste passaria com o bug. Casos mínimos, descritos pelo movimento
+  físico e não só pelo número: frontal → "Frente"; queixo se afastando → "Olhando para cima";
+  queixo se aproximando → "Olhando para baixo"; virar para cada lado → rótulo coerente com o
+  referencial documentado; roll puro → "Frente". Tolerância de poucos graus nos ângulos. Isso exige testar `_estimate_head_pose` com os pontos 2D injetados
+  (hoje ela recebe um `shape` do dlib; extrair a parte geométrica para uma função testável que
+  recebe os 6 pontos é aceitável e não muda o contrato HTTP).
+- Schemas e frontend não mudam: só os valores passam a ser corretos.
 
 ### Escopo C — modo contínuo de análise e ciclo de vida da câmera
 
@@ -230,6 +263,7 @@ Resolver os demais pontos de atenção sem misturar esta sessão às alteraçõe
 
 - A interface não exibe os indicadores como probabilidades calibradas.
 - Falhas de inicialização do dlib são observáveis e o fallback permanece funcional.
+- Rosto frontal produz pitch/yaw/roll próximos de zero e `direction = "Frente"`; o teste por projeção cobre rotações conhecidas.
 - O modo contínuo não acumula chamadas nem aplica respostas obsoletas.
 - Nenhum caminho deixa a câmera ligada depois de parar ou trocar de aba.
 - Limites de payload e mensagens têm cobertura de testes.
@@ -320,7 +354,7 @@ Pendências e riscos aceitos:
 - Teste real no celular via `ngrok http 5173` (aceite da Etapa 6) não foi executado: é manual.
 - Sugestão (não aplicada): registrar a armadilha do webstorage do Node 25+ no `CLAUDE.md`.
 
-### Sessão 2 (concluída em 2026-11-11, sem commit)
+### Sessão 2 (concluída em 2026-11-11, commit `199ab18`)
 
 Decisões:
 - Armazenamento (`services/storage.py`): `edit_known_faces()` (context manager) faz
@@ -358,7 +392,7 @@ Pendências:
 - Comportamento com o DeepFace real (formato de `face_confidence` sem rosto) só foi testado com
   simulação; vale conferir manualmente se o extra `expressions` for instalado.
 
-### Sessão 2B (concluída em 2026-11-11, sem commit)
+### Sessão 2B (concluída em 2026-11-11, commit `ff0bb01`)
 
 Decisões confirmadas pelo usuário em 2026-11-11: leitura biométrica protegida por chave; limite
 padrão 2; sem chave, Reconhecer e Contínuo ficam desabilitados com aviso.
@@ -398,6 +432,15 @@ Itens incorporados a partir da análise de 2026-11-10:
 - Câmera órfã no `useCamera.start()` → Sessão 3, Escopo C.
 - README defasado e `LICENSE` ausente → Sessão final.
 - `PLANO-CORRECOES.md`: etapas 0 a 4 marcadas conforme os commits; o status da Sessão 1 aqui foi corrigido.
+
+Verificação executada em 2026-11-11 (clone limpo, Linux arm64, Python 3.12, Node 22):
+- `make check` (ruff, mypy, 188 testes) e `npm run check` + `npm run build` (89 testes) passam.
+- Fumaça ponta a ponta com backend + proxy do Vite e fotos reais: 21/21 (401/409/422/429,
+  cadastro, reconhecimento de duas pessoas, limite de concorrência, remoção).
+- **Bug novo encontrado:** pitch da pose da cabeça deslocado em ~180° → Sessão 3, Escopo B2.
+- Menores (sem sessão própria; tratar na Sessão 3/final se barato): 6 avisos de `act(...)` no
+  `FaceList` nos testes; aviso de depreciação do TestClient do Starlette (httpx); contagem de
+  testes do README defasada.
 
 Decisões pendentes do usuário:
 - Sessão final: licença (MIT e titular) ou remoção do selo.
