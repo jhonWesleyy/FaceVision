@@ -40,18 +40,35 @@ try:
 except Exception:
     LANDMARKS_AVAILABLE = False
 
-# Pontos 3D de referência do modelo facial canônico (para solvePnP)
-_MODEL_POINTS_3D: NDArray[np.float64] = np.array(
+# Modelo facial canônico (unidades arbitrárias) na convenção em que foi publicado:
+# Y para CIMA e Z saindo do rosto em direção à câmera. "Direito/esquerdo" é o da pessoa
+# filmada; com a imagem não espelhada, o lado direito dela aparece à esquerda (X < 0).
+_MODEL_POINTS_FACE_UP: NDArray[np.float64] = np.array(
     [
         (0.0, 0.0, 0.0),  # Ponta do nariz (30)
         (0.0, -330.0, -65.0),  # Queixo (8)
-        (-225.0, 170.0, -135.0),  # Canto olho esquerdo (36)
-        (225.0, 170.0, -135.0),  # Canto olho direito (45)
-        (-150.0, -150.0, -125.0),  # Canto esquerdo da boca (48)
-        (150.0, -150.0, -125.0),  # Canto direito da boca (54)
+        (-225.0, 170.0, -135.0),  # Canto externo do olho direito da pessoa (36)
+        (225.0, 170.0, -135.0),  # Canto externo do olho esquerdo da pessoa (45)
+        (-150.0, -150.0, -125.0),  # Canto da boca, lado direito da pessoa (48)
+        (150.0, -150.0, -125.0),  # Canto da boca, lado esquerdo da pessoa (54)
     ],
     dtype=np.float64,
 )
+
+# A câmera do OpenCV usa X para a direita da imagem, Y para BAIXO e Z para a FRENTE (para
+# longe da lente). Usar o modelo acima direto faz o solvePnP achar um rosto de cabeça para
+# baixo (pitch perto de ±180° com o rosto frontal). diag(1, -1, -1) é uma rotação de 180° em
+# torno de X (determinante +1, não espelha o rosto) que leva o modelo para a convenção da
+# câmera: queixo abaixo do nariz (Y > 0) e mais longe da lente (Z > 0). Com isso, rosto
+# frontal ⇒ rotação identidade.
+_MODEL_POINTS_3D: NDArray[np.float64] = _MODEL_POINTS_FACE_UP * np.array([1.0, -1.0, -1.0])
+
+# Abaixo deste ângulo (em pitch e em yaw) a pose é "Frente"
+_POSE_THRESHOLD_DEG = 15.0
+
+
+# Índices dos landmarks do dlib na mesma ordem de _MODEL_POINTS_3D
+_POSE_LANDMARKS = (30, 8, 36, 45, 48, 54)
 
 
 def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose | None:
@@ -64,19 +81,48 @@ def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose |
     Returns:
         HeadPose com ângulos em graus, ou None se solvePnP falhar.
     """
-    h, w = img_shape[:2]
-
     image_points: NDArray[np.float64] = np.array(
         [
-            (shape.part(30).x, shape.part(30).y),  # type: ignore[attr-defined]
-            (shape.part(8).x, shape.part(8).y),  # type: ignore[attr-defined]
-            (shape.part(36).x, shape.part(36).y),  # type: ignore[attr-defined]
-            (shape.part(45).x, shape.part(45).y),  # type: ignore[attr-defined]
-            (shape.part(48).x, shape.part(48).y),  # type: ignore[attr-defined]
-            (shape.part(54).x, shape.part(54).y),  # type: ignore[attr-defined]
+            (shape.part(i).x, shape.part(i).y)  # type: ignore[attr-defined]
+            for i in _POSE_LANDMARKS
         ],
         dtype=np.float64,
     )
+    h, w = img_shape[:2]
+    return _head_pose_from_points(image_points, (h, w))
+
+
+def _head_pose_from_points(
+    image_points: NDArray[np.float64], img_size: tuple[int, int]
+) -> HeadPose | None:
+    """Parte geométrica da pose: recebe os 6 pontos 2D (ordem de _POSE_LANDMARKS).
+
+    Referencial: o da **pessoa filmada**, com a imagem não espelhada (como o navegador
+    captura). "Direita" é a direita dela, que aparece à esquerda da imagem.
+
+    Convenção de sinais (graus):
+
+    - ``pitch > 0``: olhando para cima (nariz para cima, queixo se aproxima da câmera);
+      ``pitch < 0``: olhando para baixo (queixo se afasta da câmera).
+    - ``yaw > 0``: virado para a direita da pessoa (o nariz vai para a esquerda da imagem);
+      ``yaw < 0``: virado para a esquerda dela.
+    - ``roll > 0``: cabeça girada no sentido horário na imagem. Não entra em ``direction``.
+
+    ``direction`` é "Frente" quando ``|pitch|`` e ``|yaw|`` ficam abaixo de
+    ``_POSE_THRESHOLD_DEG``; senão vale o eixo que mais se moveu (yaw em caso de empate).
+
+    O solver é o SQPNP: o ITERATIVE sem estimativa inicial converge para a solução
+    espelhada, com a cabeça atrás da câmera. Solução com ``tvec[2] <= 0`` é rejeitada.
+
+    Args:
+        image_points: Array (6, 2) com nariz, queixo, olhos e cantos da boca em pixels.
+        img_size: Altura e largura da imagem (H, W).
+
+    Returns:
+        HeadPose com ângulos em graus, ou None se o solvePnP falhar ou devolver uma
+        solução fisicamente impossível (rosto atrás da câmera).
+    """
+    h, w = img_size
 
     focal_length = float(w)
     camera_matrix: NDArray[np.float64] = np.array(
@@ -85,34 +131,41 @@ def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose |
     )
     dist_coeffs: NDArray[np.float64] = np.zeros((4, 1), dtype=np.float64)
 
-    success, rotation_vec, _ = cv2.solvePnP(
+    success, rotation_vec, translation_vec = cv2.solvePnP(
         _MODEL_POINTS_3D,
         image_points,
         camera_matrix,
         dist_coeffs,
-        flags=cv2.SOLVEPNP_ITERATIVE,
+        flags=cv2.SOLVEPNP_SQPNP,
     )
 
-    if not success:
+    if not success or float(translation_vec[2, 0]) <= 0.0:
         return None
 
-    rotation_mat, _ = cv2.Rodrigues(rotation_vec)
+    # R leva o modelo (convenção da câmera) para a câmera. Rosto frontal ⇒ R = identidade.
+    # Decomposição R = Ry(a) · Rx(b) · Rz(c), nos eixos da câmera (X direita, Y baixo,
+    # Z frente). Expandindo o produto: R[1,2] = -sen(b); R[0,2]/R[2,2] = tg(a);
+    # R[1,0]/R[1,1] = tg(c).
+    rot, _ = cv2.Rodrigues(rotation_vec)
+    b = float(np.arcsin(np.clip(-rot[1, 2], -1.0, 1.0)))
+    a = float(np.arctan2(rot[0, 2], rot[2, 2]))
+    c = float(np.arctan2(rot[1, 0], rot[1, 1]))
 
-    sy = float(np.sqrt(rotation_mat[0, 0] ** 2 + rotation_mat[1, 0] ** 2))
-    pitch = float(np.degrees(np.arctan2(-rotation_mat[2, 1], rotation_mat[2, 2])))
-    yaw = float(np.degrees(np.arctan2(rotation_mat[2, 0], sy)))
-    roll = float(np.degrees(np.arctan2(rotation_mat[1, 0], rotation_mat[0, 0])))
+    # Rx(b) com b > 0 leva o eixo Y (queixo) para +Z: o queixo se afasta e o nariz aponta
+    # para baixo. Como pitch > 0 é "para cima", pitch = -b.
+    pitch = -float(np.degrees(b))
+    # Ry(a) com a > 0 leva o nariz (-Z) para -X, a esquerda da imagem, que é a direita da
+    # pessoa: yaw = a.
+    yaw = float(np.degrees(a))
+    # Rz(c) com c > 0 leva +X para +Y (Y para baixo): giro horário na imagem.
+    roll = float(np.degrees(c))
 
-    if abs(yaw) < 15 and abs(pitch) < 15:
+    if abs(yaw) < _POSE_THRESHOLD_DEG and abs(pitch) < _POSE_THRESHOLD_DEG:
         direction = "Frente"
-    elif yaw > 15:
-        direction = "Virado para esquerda"
-    elif yaw < -15:
-        direction = "Virado para direita"
-    elif pitch > 15:
-        direction = "Olhando para cima"
+    elif abs(yaw) >= abs(pitch):
+        direction = "Virado para direita" if yaw > 0 else "Virado para esquerda"
     else:
-        direction = "Olhando para baixo"
+        direction = "Olhando para cima" if pitch > 0 else "Olhando para baixo"
 
     return HeadPose(
         pitch=round(pitch, 1),

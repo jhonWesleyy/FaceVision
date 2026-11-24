@@ -5,8 +5,16 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING
 
+import cv2
+import numpy as np
+
+from routers.tracking import _head_pose_from_points
+
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
+    from numpy.typing import NDArray
+
+    from models.schemas import HeadPose
 
 _URL = "/api/tracking/landmarks"
 
@@ -45,3 +53,115 @@ class TestTrackingEndpoint:
     def test_get_not_allowed(self, client: TestClient) -> None:
         resp = client.get(_URL)
         assert resp.status_code == 405
+
+
+# ── Geometria da pose (sem fotos: pontos 2D gerados por projeção) ────────────
+#
+# Rosto sintético definido AQUI, em mm, já na convenção da câmera do OpenCV:
+# X para a direita da imagem, Y para baixo, Z para longe da câmera. A pessoa olha
+# para a câmera e a imagem não é espelhada, então o olho DIREITO dela (landmark 36)
+# aparece à ESQUERDA da imagem (X < 0). Nariz na origem; queixo abaixo dele (Y > 0)
+# e mais longe da câmera (Z > 0); olhos acima (Y < 0) e mais fundos que o nariz.
+# Não reutiliza _MODEL_POINTS_3D de propósito (ver PLANO-IMPLEMENTACAO.md, B2).
+_SYNTH_FACE = np.array(
+    [
+        (0.0, 0.0, 0.0),  # ponta do nariz (30)
+        (0.0, 65.0, 12.0),  # queixo (8)
+        (-44.0, -35.0, 28.0),  # canto externo do olho direito da pessoa (36)
+        (44.0, -35.0, 28.0),  # canto externo do olho esquerdo da pessoa (45)
+        (-29.0, 31.0, 24.0),  # canto da boca, lado direito da pessoa (48)
+        (29.0, 31.0, 24.0),  # canto da boca, lado esquerdo da pessoa (54)
+    ],
+    dtype=np.float64,
+)
+_W, _H = 640, 480
+_DIST_MM = 600.0
+_TOL_DEG = 5.0
+
+
+def _rotated(axis: tuple[float, float, float], degrees: float) -> NDArray[np.float64]:
+    """Rosto girado em torno do nariz (eixo da câmera) e posto a 600 mm da lente."""
+    rvec = np.array(axis, dtype=np.float64) * np.radians(degrees)
+    rot, _ = cv2.Rodrigues(rvec)
+    pts: NDArray[np.float64] = (_SYNTH_FACE @ rot.T) + np.array([0.0, 0.0, _DIST_MM])
+    return pts
+
+
+def _project(points_cam: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Projeta pontos já no referencial da câmera (sem rotação/translação extra)."""
+    camera = np.array([[_W, 0.0, _W / 2], [0.0, _W, _H / 2], [0.0, 0.0, 1.0]])
+    pts2d, _ = cv2.projectPoints(
+        points_cam, np.zeros(3), np.zeros(3), camera, np.zeros((4, 1))
+    )
+    out: NDArray[np.float64] = pts2d.reshape(-1, 2).astype(np.float64)
+    return out
+
+
+def _pose(points_cam: NDArray[np.float64]) -> HeadPose:
+    pose = _head_pose_from_points(_project(points_cam), (_H, _W))
+    assert pose is not None
+    return pose
+
+
+_X_AXIS = (1.0, 0.0, 0.0)
+_Y_AXIS = (0.0, 1.0, 0.0)
+_Z_AXIS = (0.0, 0.0, 1.0)
+
+
+class TestHeadPoseGeometry:
+    def test_frontal(self) -> None:
+        pose = _pose(_rotated(_X_AXIS, 0.0))
+        assert abs(pose.pitch) < _TOL_DEG
+        assert abs(pose.yaw) < _TOL_DEG
+        assert abs(pose.roll) < _TOL_DEG
+        assert pose.direction == "Frente"
+
+    def test_nariz_para_baixo_queixo_se_afastando(self) -> None:
+        pts = _rotated(_X_AXIS, 20.0)
+        # Movimento físico: o queixo fica mais longe da câmera que no rosto frontal,
+        # ou seja, o nariz aponta para baixo e a pessoa olha para baixo.
+        assert pts[1, 2] > _rotated(_X_AXIS, 0.0)[1, 2]
+        pose = _pose(pts)
+        assert abs(pose.pitch + 20.0) < _TOL_DEG
+        assert abs(pose.yaw) < _TOL_DEG
+        assert pose.direction == "Olhando para baixo"
+
+    def test_nariz_para_cima_queixo_se_aproximando(self) -> None:
+        pts = _rotated(_X_AXIS, -20.0)
+        # Movimento físico: o queixo se aproxima da câmera; o nariz aponta para cima.
+        assert pts[1, 2] < _rotated(_X_AXIS, 0.0)[1, 2]
+        pose = _pose(pts)
+        assert abs(pose.pitch - 20.0) < _TOL_DEG
+        assert abs(pose.yaw) < _TOL_DEG
+        assert pose.direction == "Olhando para cima"
+
+    def test_vira_para_a_direita_da_pessoa(self) -> None:
+        pts = _rotated(_Y_AXIS, 25.0)
+        # Movimento físico: o nariz vai para a esquerda da imagem em relação aos olhos,
+        # ou seja, a pessoa virou para a direita DELA.
+        img = _project(pts)
+        assert img[0, 0] < (img[2, 0] + img[3, 0]) / 2 - 5
+        pose = _pose(pts)
+        assert abs(pose.yaw - 25.0) < _TOL_DEG
+        assert abs(pose.pitch) < _TOL_DEG
+        assert pose.direction == "Virado para direita"
+
+    def test_vira_para_a_esquerda_da_pessoa(self) -> None:
+        pts = _rotated(_Y_AXIS, -25.0)
+        img = _project(pts)
+        assert img[0, 0] > (img[2, 0] + img[3, 0]) / 2 + 5
+        pose = _pose(pts)
+        assert abs(pose.yaw + 25.0) < _TOL_DEG
+        assert abs(pose.pitch) < _TOL_DEG
+        assert pose.direction == "Virado para esquerda"
+
+    def test_roll_puro_continua_frente(self) -> None:
+        pts = _rotated(_Z_AXIS, 25.0)
+        # Movimento físico: o olho à direita da imagem desce (giro horário na imagem).
+        img = _project(pts)
+        assert img[3, 1] > img[2, 1] + 5
+        pose = _pose(pts)
+        assert abs(pose.roll - 25.0) < _TOL_DEG
+        assert abs(pose.pitch) < _TOL_DEG
+        assert abs(pose.yaw) < _TOL_DEG
+        assert pose.direction == "Frente"

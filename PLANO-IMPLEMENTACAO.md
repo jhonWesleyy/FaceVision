@@ -217,10 +217,20 @@ imagem espelhada); só o `pitch` está errado.
   Y para cima e Z para fora do rosto, enquanto a câmera do OpenCV usa Y para baixo e Z para a
   frente. Rosto frontal sintético → código atual devolve pitch −180°. Convertendo o modelo para a
   convenção da câmera (multiplicar por `diag(1, −1, −1)`), o frontal dá 0/0/0 e "Frente".
-- **Atenção ao sinal depois da conversão:** na mesma simulação, uma cabeça olhando para cima
-  (queixo se afastando da câmera) sai com pitch −20° e rótulo "Olhando para baixo". Só converter
-  o modelo inverte o rótulo; é preciso definir o sinal de pitch e yaw e alinhar as faixas de
-  `direction` a ele.
+- **Segunda causa (confirmada em 2026-11-24):** `cv2.SOLVEPNP_ITERATIVE` sem estimativa inicial
+  converge para a solução espelhada, com a cabeça **atrás** da câmera (`tvec[2] < 0`, roll ≈ 180°),
+  mesmo com o modelo convertido. Com `cv2.SOLVEPNP_SQPNP` a solução é a correta (tz > 0, erro de
+  reprojeção < 1 px). Corrigir as duas coisas: converter o modelo **e** trocar o solver, rejeitando
+  (`None`) qualquer solução com `tvec[2] <= 0`.
+- **Correção de premissa (2026-11-24):** a versão anterior deste plano dizia "queixo se afastando →
+  olhando para cima". **Está invertido.** Quando o queixo se afasta da câmera, o nariz aponta para
+  baixo: a pessoa olha **para baixo**. Olhar para cima aproxima o queixo da câmera.
+- **Convenção de sinais adotada** (definida na Sessão 3, checkpoint de 2026-11-24): pitch > 0 =
+  olhando para cima; yaw > 0 = virado para a **direita da pessoa**; roll > 0 = giro horário na
+  imagem. Na `direction`, vale o eixo que mais se moveu. Resultados simulados com modelo
+  convertido + SQPNP, antes de ajustar o sinal do yaw: frontal 0/0/0 "Frente"; nariz para baixo
+  −17,5° "Olhando para baixo"; nariz para cima +18,5° "Olhando para cima"; virar para cada lado
+  |yaw| ≈ 27,4°; roll puro 25° "Frente".
 - Corrigir de forma fundamentada (ex.: espelhar o Y do modelo 3D ou normalizar os ângulos
   extraídos), sem "−180 no final" sem justificativa escrita no código.
 - Validar também as faixas de `direction` depois da correção: com pitch correto, "Olhando para
@@ -232,8 +242,9 @@ imagem espelhada); só o `pitch` está errado.
   nariz mais perto da câmera). **Não** projetar o próprio `_MODEL_POINTS_3D`: com rotação
   identidade isso gera um rosto de cabeça para baixo que o código atual aceita como "Frente"
   (verificado), ou seja, o teste passaria com o bug. Casos mínimos, descritos pelo movimento
-  físico e não só pelo número: frontal → "Frente"; queixo se afastando → "Olhando para cima";
-  queixo se aproximando → "Olhando para baixo"; virar para cada lado → rótulo coerente com o
+  físico e não só pelo número: frontal → "Frente"; nariz apontando para baixo (queixo se
+  afastando) → "Olhando para baixo"; nariz apontando para cima (queixo se aproximando) →
+  "Olhando para cima"; virar para cada lado → rótulo coerente com o
   referencial documentado; roll puro → "Frente". Tolerância de poucos graus nos ângulos. Isso exige testar `_estimate_head_pose` com os pontos 2D injetados
   (hoje ela recebe um `shape` do dlib; extrair a parte geométrica para uma função testável que
   recebe os 6 pontos é aceitável e não muda o contrato HTTP).
