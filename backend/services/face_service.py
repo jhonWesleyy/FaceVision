@@ -150,7 +150,8 @@ def detect_faces_opencv(img: ImageBGR) -> tuple[list[FaceBox], ImageBGR]:
             center = (x + ex + ew // 2, y + ey + ew // 2)
             cv2.circle(annotated, center, ew // 2, (255, 200, 0), 1)
 
-        # Confiança estimada pelo tamanho relativo ao frame
+        # Tamanho relativo ao quadro (heurística, não é probabilidade): o Haar Cascade não
+        # devolve confiança. Vai no campo `confidence` por compatibilidade do schema.
         confidence = min(float(w * h) / (img_area * 0.08), 1.0)
         confidence = max(confidence, 0.5)
 

@@ -6,10 +6,13 @@ import base64
 import logging
 from typing import TYPE_CHECKING
 
+import cv2
 import face_recognition
 import pytest
 
 import routers.expressions as expressions_module
+from models.schemas import BoundingBox, ExpressionResult
+from tests.conftest import make_blank_image
 
 if TYPE_CHECKING:
     import numpy as np
@@ -213,3 +216,28 @@ class TestDeepFace:
         assert "DeepFace falhou (ValueError)" in caplog.text
         assert secret not in caplog.text
         assert blank_image_b64[:40] not in caplog.text
+
+
+class TestAnnotatedLabel:
+    def _face(self, method: str) -> ExpressionResult:
+        return ExpressionResult(
+            expression="Feliz",
+            scores={"Feliz": 0.5, "Neutro": 0.3, "Surpresa": 0.2},
+            confidence=0.5,
+            method=method,
+            face_box=BoundingBox(top=10, right=60, bottom=60, left=10),
+        )
+
+    def _texts(self, monkeypatch: pytest.MonkeyPatch, method: str) -> list[str]:
+        texts: list[str] = []
+        monkeypatch.setattr(cv2, "putText", lambda _img, text, *_a: texts.append(text))
+        expressions_module._annotate(make_blank_image(), [self._face(method)])
+        return texts
+
+    def test_heuristic_label_is_estimate_without_percent(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._texts(monkeypatch, "heuristic") == ["Feliz (estimativa)"]
+
+    def test_deepface_label_keeps_model_score(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert self._texts(monkeypatch, "deepface") == ["Feliz 50%"]

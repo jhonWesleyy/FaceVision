@@ -206,7 +206,11 @@ def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
         cv2.rectangle(annotated, (b.left, b.top), (b.right, b.bottom), color, 2)
         cv2.rectangle(annotated, (b.left, b.bottom - 34), (b.right, b.bottom), color, cv2.FILLED)
 
-        label = f"{face.expression} {face.confidence:.0%}"
+        # Na heurística os valores são fixos: mostrar "%" sugeriria uma probabilidade.
+        if face.method == "heuristic":
+            label = f"{face.expression} (estimativa)"
+        else:
+            label = f"{face.expression} {face.confidence:.0%}"
         cv2.putText(
             annotated,
             label,

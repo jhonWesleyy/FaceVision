@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from routers import detection, expressions, recognition, tracking
+from services.limits import BodySizeLimitMiddleware
 from services.storage import FacesDatabaseError, FacesDatabaseWriteError
 
 _DEFAULT_ORIGINS = "http://localhost:5173"
@@ -23,6 +24,9 @@ app = FastAPI(
     description="API de reconhecimento facial em tempo real.",
     version="1.0.0",
 )
+
+# Adicionado antes do CORS para ficar dentro dele: a resposta 413 também leva os headers de CORS.
+app.add_middleware(BodySizeLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,

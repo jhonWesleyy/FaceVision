@@ -1,23 +1,49 @@
 """Schemas Pydantic compartilhados entre os módulos do FaceVision."""
 
 import unicodedata
+from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 
 # ── Compartilhados ────────────────────────────────────────────────────────────
 
-# Limite do campo image (string Base64, com ou sem prefixo data URL): ~5 MB
+# Limite do campo image (string Base64, com ou sem prefixo data URL): 5 milhões de caracteres.
+# Medido em 2026-11-24 (JPEG qualidade 85, como o navegador envia, imagens sintéticas):
+#   640x480 (frame da câmera): 17 mil (cena lisa) a 311 mil caracteres (ruído puro, pior caso);
+#   1920x1080 (máximo de pixels aceito em decode_image), ruído puro: 2,09 milhões.
+# Mantido: cobre qualquer JPEG dentro de MAX_IMAGE_PIXELS com folga e, no pior caso, custa
+# ~5 MB de texto + 3,75 MB decodificados por requisição (limitadas a FACEVISION_MAX_CONCURRENT).
+# Um PNG de 1920x1080 com ruído (~8,3 milhões) é recusado, o que é aceitável: o frontend
+# envia JPEG. O corpo HTTP inteiro é limitado antes, em services/limits.py.
 MAX_IMAGE_B64_CHARS = 5_000_000
+_MAX_CHARS_PT = f"{MAX_IMAGE_B64_CHARS:_}".replace("_", ".")  # 5.000.000
+IMAGE_TOO_LARGE_MESSAGE = (
+    f"Imagem grande demais: o Base64 pode ter no máximo {_MAX_CHARS_PT} caracteres "
+    "(cerca de 3,7 MB de imagem). Envie uma imagem menor."
+)
+
+
+def _check_image_size(value: str) -> str:
+    """Recusa (422) Base64 acima do limite com mensagem em português."""
+    if len(value) > MAX_IMAGE_B64_CHARS:
+        raise PydanticCustomError("imagem_grande", IMAGE_TOO_LARGE_MESSAGE)
+    return value
+
+
+# Tipo único do campo de imagem dos payloads; o maxLength continua no OpenAPI.
+ImageBase64 = Annotated[
+    str,
+    AfterValidator(_check_image_size),
+    Field(json_schema_extra={"maxLength": MAX_IMAGE_B64_CHARS}),
+]
 
 
 class ImagePayload(BaseModel):
     """Payload base para endpoints que recebem imagem em Base64."""
 
-    image: str = Field(
-        ...,
-        max_length=MAX_IMAGE_B64_CHARS,
-        description="Imagem codificada em Base64 (com ou sem prefixo data URL).",
+    image: ImageBase64 = Field(
+        ..., description="Imagem codificada em Base64 (com ou sem prefixo data URL)."
     )
 
 
@@ -34,13 +60,22 @@ class BoundingBox(BaseModel):
 
 
 class FaceBox(BaseModel):
-    """Rosto detectado com posição e confiança."""
+    """Rosto detectado com posição e indicador de tamanho relativo."""
 
     x: int
     y: int
     width: int
     height: int
-    confidence: float = Field(..., ge=0.0, le=1.0)
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Tamanho relativo (heurística, não é probabilidade): área do rosto dividida por "
+            "8% da área do quadro, limitada a 0,5-1,0. O Haar Cascade não dá confiança; o "
+            "nome do campo foi mantido por compatibilidade."
+        ),
+    )
 
 
 class DetectionResult(BaseModel):
@@ -62,7 +97,7 @@ MAX_NAME_CHARS = 100
 class RegisterPayload(BaseModel):
     """Payload para registrar um novo rosto."""
 
-    image: str = Field(..., max_length=MAX_IMAGE_B64_CHARS, description="Imagem em Base64.")
+    image: ImageBase64 = Field(..., description="Imagem em Base64.")
     name: str = Field(
         ...,
         min_length=1,
@@ -94,7 +129,7 @@ class RegisterPayload(BaseModel):
 class RecognizePayload(BaseModel):
     """Payload para reconhecer rostos em uma imagem."""
 
-    image: str = Field(..., max_length=MAX_IMAGE_B64_CHARS, description="Imagem em Base64.")
+    image: ImageBase64 = Field(..., description="Imagem em Base64.")
     tolerance: float = Field(default=0.6, ge=0.1, le=1.0, description="Tolerância de comparação.")
 
 
@@ -107,10 +142,19 @@ class RegisterResult(BaseModel):
 
 
 class RecognizedFace(BaseModel):
-    """Rosto identificado com confiança e localização."""
+    """Rosto identificado com similaridade e localização."""
 
     name: str
-    confidence: float = Field(..., ge=0.0, le=1.0)
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Similaridade = 1 - distância euclidiana entre os embeddings (rosto da imagem e "
+            "cadastro mais próximo). Não é probabilidade de a identificação estar correta. "
+            "Nome do campo mantido por compatibilidade."
+        ),
+    )
     location: BoundingBox
 
 
@@ -167,6 +211,13 @@ class TrackingResult(BaseModel):
     """Resultado do endpoint de landmarks e pose."""
 
     landmarks_available: bool
+    landmarks_status: str | None = Field(
+        default=None,
+        description=(
+            "Motivo de os landmarks estarem indisponíveis (dlib ausente, modelo ausente ou "
+            "falha ao carregar); None quando disponíveis."
+        ),
+    )
     faces: list[TrackedFace]
     annotated_image: str
 
@@ -178,9 +229,24 @@ class ExpressionResult(BaseModel):
     """Expressão detectada em um rosto."""
 
     expression: str
-    scores: dict[str, float]
-    confidence: float = Field(..., ge=0.0, le=1.0)
-    method: str
+    scores: dict[str, float] = Field(
+        ...,
+        description=(
+            "method='deepface': scores do modelo por expressão (0-1). "
+            "method='heuristic': valores fixos escolhidos por brilho e contraste do rosto, "
+            "uma estimativa aproximada; não são probabilidades nem medida estatística."
+        ),
+    )
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Score da expressão dominante, com o mesmo significado de `scores` "
+            "(na heurística é um valor fixo, não uma confiança)."
+        ),
+    )
+    method: str = Field(..., description="'deepface' ou 'heuristic'.")
     face_box: BoundingBox
 
 

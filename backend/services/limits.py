@@ -7,6 +7,10 @@ a requisição recebe **429** com ``Retry-After`` imediatamente, sem fila.
 
 Vale para o modelo suportado (um único processo uvicorn). O máximo vem de
 ``FACEVISION_MAX_CONCURRENT`` (padrão 2); valor inválido derruba a inicialização.
+
+Também fica aqui o limite de tamanho do corpo HTTP (``BodySizeLimitMiddleware``): o uvicorn
+não limita o corpo e o ``max_length`` do Pydantic só roda depois de o JSON inteiro estar na
+memória.
 """
 
 from __future__ import annotations
@@ -16,9 +20,15 @@ import threading
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers
+
+from models.schemas import MAX_IMAGE_B64_CHARS
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 MAX_CONCURRENT_ENV = "FACEVISION_MAX_CONCURRENT"
 DEFAULT_MAX_CONCURRENT = 2
@@ -88,3 +98,84 @@ def limit_image_concurrency() -> Generator[None, None, None]:
         yield
     finally:
         limiter.release()
+
+
+# ── Tamanho do corpo HTTP ─────────────────────────────────────────────────────
+
+# Maior campo é a imagem (MAX_IMAGE_B64_CHARS bytes, Base64 é ASCII); 64 KiB cobrem o resto do
+# JSON (nome até 100 caracteres mesmo escapado, tolerância, chaves e espaços) com folga.
+MAX_REQUEST_BODY_BYTES = MAX_IMAGE_B64_CHARS + 64 * 1024
+BODY_TOO_LARGE_MESSAGE = (
+    "Requisição grande demais: o corpo pode ter no máximo cerca de "
+    f"{MAX_REQUEST_BODY_BYTES // 1_000_000} MB. Envie uma imagem menor."
+)
+
+
+class BodySizeLimitMiddleware:
+    """Middleware ASGI que responde **413** quando o corpo passa de ``max_bytes``.
+
+    **Com ``Content-Length`` acima do limite** (é assim que o navegador envia), o corpo é lido
+    e **descartado** até o fim antes da resposta 413, que sai com ``Connection: close``.
+    Responder sem ler e fechar a conexão funciona com um cliente direto, mas atrás de um
+    proxy (o do Vite, o do Ngrok) o proxy ainda está enviando o corpo quando a conexão cai e
+    devolve 500 sem corpo, em vez do 413. Descartar não acumula nada na memória (cada pedaço
+    é jogado fora ao chegar). O descarte tem teto de ``2 * max_bytes``: acima disso para de
+    ler e responde 413 com ``Connection: close`` assim mesmo, para um corpo gigante (ou um
+    ``Content-Length`` mentiroso) não prender o servidor lendo bytes inúteis. Se o cliente
+    desconectar durante o descarte, não há a quem responder.
+
+    **Sem ``Content-Length``** (corpo chunked), conta os bytes à medida que chegam e
+    interrompe ao passar do limite lançando ``HTTPException``: é o único tipo que o FastAPI
+    repassa durante a leitura do corpo (qualquer outro vira 400 "error parsing the body"); o
+    ``ExceptionMiddleware``, que fica dentro deste, transforma em resposta 413.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > self.max_bytes:
+            if await self._discard_body(receive):
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": BODY_TOO_LARGE_MESSAGE},
+                    headers={"Connection": "close"},
+                )
+                await response(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise HTTPException(status_code=413, detail=BODY_TOO_LARGE_MESSAGE)
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+    async def _discard_body(self, receive: Receive) -> bool:
+        """Lê e descarta o corpo até o fim ou até ``2 * max_bytes``.
+
+        Returns:
+            False se o cliente desconectou (não há a quem responder); True caso contrário.
+        """
+        cap = 2 * self.max_bytes
+        discarded = 0
+        while discarded <= cap:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return False
+            discarded += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                break
+        return True

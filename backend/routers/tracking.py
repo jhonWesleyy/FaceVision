@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import os
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
 
 import cv2
 import face_recognition
@@ -22,23 +24,108 @@ from services.face_service import ImageBGR, decode_image, encode_image
 from services.limits import limit_image_concurrency
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from numpy.typing import NDArray
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 # ── dlib opcional ─────────────────────────────────────────────────────────────
-_PREDICTOR_PATH = os.path.join(
-    os.path.dirname(__file__), "..", "models", "shape_predictor_68_face_landmarks.dat"
+_PREDICTOR_FILENAME = "shape_predictor_68_face_landmarks.dat"
+_PREDICTOR_PATH = os.path.join(os.path.dirname(__file__), "..", "models", _PREDICTOR_FILENAME)
+
+# Mensagens devolvidas em TrackingResult.landmarks_status (sem caminhos locais)
+STATUS_DLIB_MISSING = (
+    "Biblioteca dlib não instalada no servidor: usando detecção simples, sem landmarks."
+)
+STATUS_MODEL_MISSING = (
+    "Modelo de landmarks ausente no servidor (rode `make models` no backend): "
+    "usando detecção simples, sem landmarks."
+)
+STATUS_MODEL_FAILED = (
+    "Falha ao carregar o modelo de landmarks (arquivo corrompido ou incompatível): "
+    "usando detecção simples, sem landmarks."
 )
 
-try:
-    import dlib as _dlib
 
-    _detector = _dlib.get_frontal_face_detector()
-    _predictor = _dlib.shape_predictor(_PREDICTOR_PATH)
-    LANDMARKS_AVAILABLE = True
-except Exception:
-    LANDMARKS_AVAILABLE = False
+class _Point(Protocol):
+    @property
+    def x(self) -> int: ...
+    @property
+    def y(self) -> int: ...
+
+
+class _Shape(Protocol):
+    def part(self, index: int, /) -> _Point: ...
+
+
+class _Rect(Protocol):
+    def left(self) -> int: ...
+    def top(self) -> int: ...
+    def right(self) -> int: ...
+    def bottom(self) -> int: ...
+
+
+class _Detector(Protocol):
+    def __call__(self, image: NDArray[np.uint8], upsample: int, /) -> Iterable[_Rect]: ...
+
+
+class _Predictor(Protocol):
+    def __call__(self, image: NDArray[np.uint8], rect: _Rect, /) -> _Shape: ...
+
+
+@dataclass(frozen=True)
+class LandmarksState:
+    """Resultado da inicialização do dlib. ``status`` é None quando tudo carregou."""
+
+    detector: _Detector | None
+    predictor: _Predictor | None
+    status: str | None
+
+    @property
+    def available(self) -> bool:
+        return self.detector is not None and self.predictor is not None
+
+
+def load_landmarks(path: str) -> LandmarksState:
+    """Carrega detector e preditor do dlib, registrando no log por que falhou.
+
+    Distingue três falhas: dlib não instalado, arquivo do modelo ausente e erro ao
+    carregar o modelo. Os logs citam só o nome do arquivo e o tipo da exceção, nunca o
+    caminho absoluto (a mensagem do dlib costuma trazê-lo). Em qualquer falha, a rota
+    usa o fallback com ``face_recognition``.
+    """
+    try:
+        import dlib
+    except ImportError:
+        logger.warning("dlib não está instalado; landmarks desativados (usando fallback).")
+        return LandmarksState(None, None, STATUS_DLIB_MISSING)
+
+    if not os.path.isfile(path):
+        logger.warning(
+            "Modelo de landmarks %s ausente; rode `make models`. Usando fallback.",
+            _PREDICTOR_FILENAME,
+        )
+        return LandmarksState(None, None, STATUS_MODEL_MISSING)
+
+    try:
+        detector: _Detector = dlib.get_frontal_face_detector()
+        predictor: _Predictor = dlib.shape_predictor(path)
+    except Exception as exc:  # o dlib lança RuntimeError e outros tipos
+        logger.warning(
+            "Falha ao carregar o modelo de landmarks %s (%s); usando fallback.",
+            _PREDICTOR_FILENAME,
+            type(exc).__name__,
+        )
+        return LandmarksState(None, None, STATUS_MODEL_FAILED)
+
+    return LandmarksState(detector, predictor, None)
+
+
+# Carregado uma vez no import; lido a cada requisição (os testes podem trocar).
+_LANDMARKS = load_landmarks(_PREDICTOR_PATH)
 
 # Modelo facial canônico (unidades arbitrárias) na convenção em que foi publicado:
 # Y para CIMA e Z saindo do rosto em direção à câmera. "Direito/esquerdo" é o da pessoa
@@ -71,7 +158,7 @@ _POSE_THRESHOLD_DEG = 15.0
 _POSE_LANDMARKS = (30, 8, 36, 45, 48, 54)
 
 
-def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose | None:
+def _estimate_head_pose(shape: _Shape, img_shape: tuple[int, ...]) -> HeadPose | None:
     """Estima pose da cabeça (pitch/yaw/roll) via PnP a partir dos 68 landmarks.
 
     Args:
@@ -82,10 +169,7 @@ def _estimate_head_pose(shape: object, img_shape: tuple[int, ...]) -> HeadPose |
         HeadPose com ângulos em graus, ou None se solvePnP falhar.
     """
     image_points: NDArray[np.float64] = np.array(
-        [
-            (shape.part(i).x, shape.part(i).y)  # type: ignore[attr-defined]
-            for i in _POSE_LANDMARKS
-        ],
+        [(shape.part(i).x, shape.part(i).y) for i in _POSE_LANDMARKS],
         dtype=np.float64,
     )
     h, w = img_shape[:2]
@@ -190,14 +274,16 @@ def _draw_region(
         cv2.line(annotated, region_pts[-1], region_pts[0], (100, 220, 255), 1)
 
 
-def _track_with_dlib(img: ImageBGR) -> tuple[list[TrackedFace], ImageBGR]:
+def _track_with_dlib(
+    img: ImageBGR, detector: _Detector, predictor: _Predictor
+) -> tuple[list[TrackedFace], ImageBGR]:
     """Detecta landmarks usando dlib (68 pontos) e estima pose."""
     gray = np.asarray(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), dtype=np.uint8)
     annotated: ImageBGR = img.copy()
     faces: list[TrackedFace] = []
 
-    for det in _detector(gray, 1):
-        shape = _predictor(gray, det)
+    for det in detector(gray, 1):
+        shape = predictor(gray, det)
         pts: list[tuple[int, int]] = [(shape.part(i).x, shape.part(i).y) for i in range(68)]
 
         # Desenha landmarks
@@ -270,20 +356,23 @@ def get_landmarks(payload: ImagePayload) -> TrackingResult:
     """Detecta os 68 landmarks faciais e estima pitch/yaw/roll da cabeça.
 
     Requer o modelo ``shape_predictor_68_face_landmarks.dat`` na pasta ``models/``.
-    Se não disponível, faz fallback para detecção simples via face_recognition.
+    Se o dlib ou o modelo não estiverem disponíveis, faz fallback para detecção simples
+    via face_recognition e explica o motivo em ``landmarks_status``.
     """
     try:
         img = decode_image(payload.image)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Imagem inválida: {exc}") from exc
 
-    if LANDMARKS_AVAILABLE:
-        faces, annotated = _track_with_dlib(img)
+    state = _LANDMARKS
+    if state.detector is not None and state.predictor is not None:
+        faces, annotated = _track_with_dlib(img, state.detector, state.predictor)
     else:
         faces, annotated = _track_fallback(img)
 
     return TrackingResult(
-        landmarks_available=LANDMARKS_AVAILABLE,
+        landmarks_available=state.available,
+        landmarks_status=state.status,
         faces=faces,
         annotated_image=encode_image(annotated),
     )

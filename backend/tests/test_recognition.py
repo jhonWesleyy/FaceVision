@@ -6,6 +6,7 @@ import json
 import unicodedata
 from typing import TYPE_CHECKING
 
+import cv2
 import face_recognition
 import numpy as np
 import pytest
@@ -557,3 +558,29 @@ class TestReadAuth:
         assert _names(client) == ["TestUser"]
         resp = client.post(_RECOGNIZE, json={"image": blank_image_b64}, headers=_AUTH)
         assert resp.status_code == 200
+
+
+class TestAnnotatedLabel:
+    def test_label_shows_similarity_not_percent(
+        self,
+        client: TestClient,
+        populated_faces_db: str,
+        blank_image_b64: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _fake_faces(monkeypatch, 1)
+
+        def fake_distance(
+            _known: list[NDArray[np.float64]], _enc: NDArray[np.float64]
+        ) -> NDArray[np.float64]:
+            return np.array([0.38])
+
+        monkeypatch.setattr(face_recognition, "face_distance", fake_distance)
+        texts: list[str] = []
+        monkeypatch.setattr(cv2, "putText", lambda _img, text, *_a: texts.append(text))
+
+        resp = client.post(_RECOGNIZE, json={"image": blank_image_b64}, headers=_AUTH)
+
+        assert resp.status_code == 200
+        assert resp.json()["recognized"][0]["confidence"] == pytest.approx(0.62)
+        assert texts == ["TestUser (sim. 0.62)"]

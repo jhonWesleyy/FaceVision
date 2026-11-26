@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 import base64
-from typing import TYPE_CHECKING
+import logging
+import sys
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Never
 
 import cv2
 import numpy as np
 
-from routers.tracking import _head_pose_from_points
+from routers import tracking
+from routers.tracking import (
+    STATUS_DLIB_MISSING,
+    STATUS_MODEL_FAILED,
+    STATUS_MODEL_MISSING,
+    LandmarksState,
+    _head_pose_from_points,
+    load_landmarks,
+)
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
     from fastapi.testclient import TestClient
     from numpy.typing import NDArray
 
@@ -90,9 +104,7 @@ def _rotated(axis: tuple[float, float, float], degrees: float) -> NDArray[np.flo
 def _project(points_cam: NDArray[np.float64]) -> NDArray[np.float64]:
     """Projeta pontos já no referencial da câmera (sem rotação/translação extra)."""
     camera = np.array([[_W, 0.0, _W / 2], [0.0, _W, _H / 2], [0.0, 0.0, 1.0]])
-    pts2d, _ = cv2.projectPoints(
-        points_cam, np.zeros(3), np.zeros(3), camera, np.zeros((4, 1))
-    )
+    pts2d, _ = cv2.projectPoints(points_cam, np.zeros(3), np.zeros(3), camera, np.zeros((4, 1)))
     out: NDArray[np.float64] = pts2d.reshape(-1, 2).astype(np.float64)
     return out
 
@@ -165,3 +177,109 @@ class TestHeadPoseGeometry:
         assert abs(pose.pitch) < _TOL_DEG
         assert abs(pose.yaw) < _TOL_DEG
         assert pose.direction == "Frente"
+
+
+# ── Inicialização do dlib (sem depender do .dat local) ───────────────────────
+
+
+def _fake_model(tmp_path: Path) -> str:
+    """Arquivo qualquer no lugar do modelo (o dlib falso não o lê)."""
+    model = tmp_path / "modelo_falso.dat"
+    model.write_bytes(b"nao e um modelo")
+    return str(model)
+
+
+def _raise_runtime(path: str) -> object:
+    raise RuntimeError(f"Unable to open {path}")
+
+
+class TestLoadLandmarks:
+    def test_dlib_nao_instalado(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "dlib", None)  # import passa a lançar ImportError
+        with caplog.at_level(logging.WARNING, logger="routers.tracking"):
+            state = load_landmarks("/qualquer/caminho.dat")
+        assert not state.available
+        assert state.status == STATUS_DLIB_MISSING
+        assert "dlib não está instalado" in caplog.text
+
+    def test_modelo_ausente(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        fake = SimpleNamespace(
+            get_frontal_face_detector=lambda: object(), shape_predictor=lambda _p: object()
+        )
+        monkeypatch.setitem(sys.modules, "dlib", fake)
+        missing = str(tmp_path / "nao_existe.dat")
+        with caplog.at_level(logging.WARNING, logger="routers.tracking"):
+            state = load_landmarks(missing)
+        assert not state.available
+        assert state.status == STATUS_MODEL_MISSING
+        assert "make models" in caplog.text
+        assert str(tmp_path) not in caplog.text
+        assert str(tmp_path) not in (state.status or "")
+
+    def test_falha_ao_carregar_modelo(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        fake = SimpleNamespace(
+            get_frontal_face_detector=lambda: object(), shape_predictor=_raise_runtime
+        )
+        monkeypatch.setitem(sys.modules, "dlib", fake)
+        with caplog.at_level(logging.WARNING, logger="routers.tracking"):
+            state = load_landmarks(_fake_model(tmp_path))
+        assert not state.available
+        assert state.status == STATUS_MODEL_FAILED
+        assert "RuntimeError" in caplog.text
+        # A mensagem do dlib traz o caminho; o log só pode ter o tipo da exceção.
+        assert str(tmp_path) not in caplog.text
+
+    def test_sucesso(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake = SimpleNamespace(
+            get_frontal_face_detector=lambda: object(), shape_predictor=lambda _p: object()
+        )
+        monkeypatch.setitem(sys.modules, "dlib", fake)
+        state = load_landmarks(_fake_model(tmp_path))
+        assert state.available
+        assert state.status is None
+
+
+class _NoFacesDetector:
+    def __call__(self, image: NDArray[np.uint8], upsample: int, /) -> list[Never]:
+        return []
+
+
+class _UnusedPredictor:
+    def __call__(self, image: NDArray[np.uint8], rect: object, /) -> Never:
+        raise AssertionError("sem rostos, o preditor não deve ser chamado")
+
+
+class TestTrackingFallback:
+    def test_sem_landmarks_usa_fallback_e_explica(
+        self, client: TestClient, blank_image_b64: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            tracking, "_LANDMARKS", LandmarksState(None, None, STATUS_MODEL_MISSING)
+        )
+        monkeypatch.setattr("face_recognition.face_locations", lambda _img: [(20, 120, 140, 40)])
+        resp = client.post(_URL, json={"image": blank_image_b64})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["landmarks_available"] is False
+        assert data["landmarks_status"] == STATUS_MODEL_MISSING
+        assert len(data["faces"]) == 1
+        face = data["faces"][0]
+        assert face["landmarks"] == []
+        assert face["head_pose"] is None
+        assert face["box"] == {"top": 20, "right": 120, "bottom": 140, "left": 40}
+
+    def test_disponivel_sem_status(
+        self, client: TestClient, blank_image_b64: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            tracking, "_LANDMARKS", LandmarksState(_NoFacesDetector(), _UnusedPredictor(), None)
+        )
+        data = client.post(_URL, json={"image": blank_image_b64}).json()
+        assert data["landmarks_available"] is True
+        assert data["landmarks_status"] is None

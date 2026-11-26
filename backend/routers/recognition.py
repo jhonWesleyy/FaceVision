@@ -145,7 +145,8 @@ def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
         cv2.rectangle(annotated, (left, top), (right, bottom), color, 2)
         cv2.rectangle(annotated, (left, bottom - 30), (right, bottom), color, cv2.FILLED)
 
-        label = f"{name} ({confidence:.0%})" if name != "Desconhecido" else name
+        # Similaridade (1 - distância), não probabilidade: sem "%" para não sugerir isso.
+        label = f"{name} (sim. {confidence:.2f})" if name != "Desconhecido" else name
         cv2.putText(
             annotated,
             label,

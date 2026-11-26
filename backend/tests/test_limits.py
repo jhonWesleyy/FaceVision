@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import threading
 from typing import TYPE_CHECKING
 
@@ -11,14 +13,17 @@ import routers.detection as detection_module
 import services.limits as limits
 from services.face_service import detect_faces_opencv
 from services.limits import (
+    BODY_TOO_LARGE_MESSAGE,
     BUSY_MESSAGE,
     DEFAULT_MAX_CONCURRENT,
+    BodySizeLimitMiddleware,
     ConcurrencyLimiter,
     parse_max_concurrent,
 )
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
+    from starlette.types import Message, Receive, Scope, Send
 
     from models.schemas import FaceBox
     from services.face_service import ImageBGR
@@ -159,3 +164,79 @@ class TestConcurrentRequests:
         assert statuses == [200]
         third = client.post("/api/detection/detect", json={"image": blank_image_b64})
         assert third.status_code == 200
+
+
+# ── BodySizeLimitMiddleware: descarte do corpo antes do 413 ──────────────────
+
+
+class _Recorder:
+    """ASGI fake: entrega o corpo em pedaços e registra a ordem de receive/send."""
+
+    def __init__(self, chunks: list[bytes], *, disconnect_after: int | None = None) -> None:
+        self.chunks = chunks
+        self.disconnect_after = disconnect_after
+        self.events: list[str] = []
+        self.sent: list[Message] = []
+        self._next = 0
+
+    async def receive(self) -> Message:
+        if self.disconnect_after is not None and self._next >= self.disconnect_after:
+            self.events.append("disconnect")
+            return {"type": "http.disconnect"}
+        i = self._next
+        self._next += 1
+        self.events.append(f"recv{i}")
+        more = i < len(self.chunks) - 1
+        return {"type": "http.request", "body": self.chunks[i], "more_body": more}
+
+    async def send(self, message: Message) -> None:
+        self.events.append(str(message["type"]))
+        self.sent.append(message)
+
+
+async def _app_must_not_run(_scope: Scope, _receive: Receive, _send: Send) -> None:
+    raise AssertionError("a aplicação não deve ser chamada com corpo acima do limite")
+
+
+def _scope(content_length: int) -> Scope:
+    return {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/detection/detect",
+        "headers": [(b"content-length", str(content_length).encode())],
+    }
+
+
+def _run(rec: _Recorder, max_bytes: int, content_length: int) -> None:
+    middleware = BodySizeLimitMiddleware(_app_must_not_run, max_bytes=max_bytes)
+    asyncio.run(middleware(_scope(content_length), rec.receive, rec.send))
+
+
+class TestBodyDiscard:
+    def test_body_is_consumed_before_413(self) -> None:
+        rec = _Recorder([b"A" * 40] * 4)  # 160 bytes, limite 100 (abaixo do teto de 200)
+        _run(rec, max_bytes=100, content_length=160)
+
+        assert rec.events[:4] == ["recv0", "recv1", "recv2", "recv3"]
+        assert rec.events[4] == "http.response.start"
+        start = rec.sent[0]
+        assert start["status"] == 413
+        assert (b"connection", b"close") in start["headers"]
+        body = b"".join(m.get("body", b"") for m in rec.sent[1:])
+        assert json.loads(body)["detail"] == BODY_TOO_LARGE_MESSAGE
+
+    def test_stops_reading_above_twice_the_limit(self) -> None:
+        rec = _Recorder([b"A" * 60] * 10)  # 600 bytes; teto 2 * 100 = 200
+        _run(rec, max_bytes=100, content_length=600)
+
+        reads = [e for e in rec.events if e.startswith("recv")]
+        assert len(reads) == 4  # 240 bytes > 200: parou sem ler os 10 pedaços
+        assert rec.sent[0]["status"] == 413
+        assert (b"connection", b"close") in rec.sent[0]["headers"]
+
+    def test_client_disconnect_during_discard_sends_nothing(self) -> None:
+        rec = _Recorder([b"A" * 40] * 4, disconnect_after=2)
+        _run(rec, max_bytes=100, content_length=160)
+
+        assert rec.events == ["recv0", "recv1", "disconnect"]
+        assert rec.sent == []

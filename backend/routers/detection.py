@@ -20,7 +20,7 @@ router = APIRouter()
     dependencies=[Depends(limit_image_concurrency)],
 )
 def detect_faces(payload: ImagePayload) -> DetectionResult:
-    """Detecta rostos na imagem e retorna bounding boxes, confiança e imagem anotada.
+    """Detecta rostos na imagem e retorna bounding boxes, tamanho relativo e imagem anotada.
 
     - Usa Haar Cascade frontal do OpenCV.
     - A imagem anotada é retornada em Base64 JPEG.
