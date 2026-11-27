@@ -19,6 +19,11 @@ export interface FaceBox {
   y: number;
   width: number;
   height: number;
+  /**
+   * Tamanho relativo (heurística, não é probabilidade): área do rosto ÷ 8% da área do
+   * quadro, limitada a 0,5–1,0. O Haar Cascade não dá confiança; o nome do campo foi
+   * mantido por compatibilidade. Exibir como "Tamanho relativo".
+   */
   confidence: number;
 }
 
@@ -33,6 +38,11 @@ export interface DetectionResult {
 
 export interface RecognizedFace {
   name: string;
+  /**
+   * Similaridade = 1 − distância euclidiana entre os embeddings (rosto da imagem × cadastro
+   * mais próximo). Não é probabilidade de a identificação estar correta. Nome do campo
+   * mantido por compatibilidade. Exibir como "Similaridade".
+   */
   confidence: number;
   location: BoundingBox;
 }
@@ -70,6 +80,11 @@ export interface LandmarkPoint {
   y: number;
 }
 
+/**
+ * Pose da cabeça no referencial da pessoa filmada (imagem não espelhada), em graus:
+ * pitch > 0 = olhando para cima; yaw > 0 = virado para a direita DA PESSOA;
+ * roll > 0 = giro horário na imagem.
+ */
 export interface HeadPose {
   pitch: number;
   yaw: number;
@@ -85,6 +100,11 @@ export interface TrackedFace {
 
 export interface TrackingResult {
   landmarks_available: boolean;
+  /**
+   * Motivo de os landmarks estarem indisponíveis (dlib ausente, modelo ausente ou falha ao
+   * carregar), em português e sem caminhos locais; `null` quando disponíveis.
+   */
+  landmarks_status: string | null;
   faces: TrackedFace[];
   annotated_image: string;
 }
@@ -93,8 +113,15 @@ export interface TrackingResult {
 
 export interface ExpressionResult {
   expression: string;
+  /**
+   * `method === "deepface"`: scores do modelo por expressão (0–1).
+   * `method === "heuristic"`: valores fixos escolhidos por brilho e contraste, uma estimativa
+   * aproximada; não são probabilidades nem medida estatística.
+   */
   scores: Record<string, number>;
+  /** Score da expressão dominante, com o mesmo significado de `scores` (não é confiança). */
   confidence: number;
+  /** `"deepface"` ou `"heuristic"`. */
   method: string;
   face_box: BoundingBox;
 }

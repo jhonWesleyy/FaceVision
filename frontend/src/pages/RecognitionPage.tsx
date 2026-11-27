@@ -8,16 +8,19 @@ import { CameraFeed } from "@/components/CameraFeed";
 import { FaceList } from "@/components/FaceList";
 import { RegisterModal } from "@/components/RegisterModal";
 import { ResultPanel } from "@/components/ResultPanel";
+import { useAnalysis } from "@/hooks/useAnalysis";
 import { useCamera } from "@/hooks/useCamera";
 import { useInterval } from "@/hooks/useInterval";
-import { ApiRequestError, api, hasApiKey, uiErrorMessage } from "@/services/api";
+import { ApiRequestError, api, hasApiKey } from "@/services/api";
 import type { RecognizeResult } from "@/types/api";
+import { formatDecimal } from "@/utils/format";
+
+const SIMILARITY_HINT =
+  "1 − distância entre os embeddings do rosto e do cadastro. Não é probabilidade de acerto.";
 
 export function RecognitionPage(): React.JSX.Element {
   const { videoRef, canvasRef, active, error, start, stop, capture } = useCamera();
-  const [result, setResult] = useState<RecognizeResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const { result, loading, error: apiError, run, cancel, reset } = useAnalysis<RecognizeResult>();
   const [autoMode, setAutoMode] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [lastCapture, setLastCapture] = useState<string | null>(null);
@@ -35,23 +38,24 @@ export function RecognitionPage(): React.JSX.Element {
     if (!keyConfigured) setAutoMode(false);
   }, [keyConfigured]);
 
-  const analyze = async (fromInterval = false): Promise<void> => {
-    const img = capture();
-    if (!img) return;
+  const analyze = (fromInterval = false): Promise<void> =>
+    run(
+      () => {
+        const img = capture();
+        return img ? api.recognizeFaces(img, tolerance) : null;
+      },
+      {
+        fromInterval,
+        onError: (err) => {
+          if (err instanceof ApiRequestError && err.status === 401) refreshKeyState();
+        },
+      },
+    );
 
-    setLoading(true);
-    setApiError(null);
-
-    try {
-      const data = await api.recognizeFaces(img, tolerance);
-      setResult(data);
-    } catch (err) {
-      const message = uiErrorMessage(err, fromInterval);
-      if (message !== null) setApiError(message);
-      if (err instanceof ApiRequestError && err.status === 401) refreshKeyState();
-    } finally {
-      setLoading(false);
-    }
+  const toggleAuto = (): void => {
+    // Desligar o contínuo descarta a resposta pendente.
+    if (autoMode) cancel();
+    setAutoMode((v) => !v);
   };
 
   const handleCapture = (): void => {
@@ -93,7 +97,7 @@ export function RecognitionPage(): React.JSX.Element {
           onStart={() => void start()}
           onStop={() => {
             stop();
-            setResult(null);
+            reset();
           }}
         />
 
@@ -116,9 +120,7 @@ export function RecognitionPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => {
-              setAutoMode((v) => !v);
-            }}
+            onClick={toggleAuto}
             disabled={!active || !keyConfigured}
             type="button"
           >
@@ -169,14 +171,14 @@ export function RecognitionPage(): React.JSX.Element {
             <div key={i} className="face-card recognized">
               <div className="face-card-title">✓ {face.name}</div>
               <div className="face-card-grid">
-                <span>Confiança</span>
-                <span>
+                <span title={SIMILARITY_HINT}>Similaridade</span>
+                <span title={SIMILARITY_HINT}>
                   <div className="confidence-bar green">
                     <div
                       className="confidence-fill"
                       style={{ width: `${String(face.confidence * 100)}%` }}
                     />
-                    <span>{(face.confidence * 100).toFixed(0)}%</span>
+                    <span>{formatDecimal(face.confidence)}</span>
                   </div>
                 </span>
               </div>

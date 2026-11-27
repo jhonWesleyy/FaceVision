@@ -5,41 +5,41 @@
 import { useState } from "react";
 import { CameraFeed } from "@/components/CameraFeed";
 import { ResultPanel } from "@/components/ResultPanel";
+import { useAnalysis } from "@/hooks/useAnalysis";
 import { useCamera } from "@/hooks/useCamera";
 import { useInterval } from "@/hooks/useInterval";
-import { api, uiErrorMessage } from "@/services/api";
+import { api } from "@/services/api";
 import type { DetectionResult } from "@/types/api";
+import { formatDecimal } from "@/utils/format";
+
+const SIZE_HINT =
+  "Heurística: área do rosto em relação ao quadro. Não é probabilidade nem confiabilidade.";
 
 export function DetectionPage(): React.JSX.Element {
   const { videoRef, canvasRef, active, error, start, stop, capture } = useCamera();
-  const [result, setResult] = useState<DetectionResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const { result, loading, error: apiError, run, cancel, reset } = useAnalysis<DetectionResult>();
   const [autoMode, setAutoMode] = useState(false);
 
-  const analyze = async (fromInterval = false): Promise<void> => {
-    const img = capture();
-    if (!img) return;
-
-    setLoading(true);
-    setApiError(null);
-
-    try {
-      const data = await api.detectFaces(img);
-      setResult(data);
-    } catch (err) {
-      const message = uiErrorMessage(err, fromInterval);
-      if (message !== null) setApiError(message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const analyze = (fromInterval = false): Promise<void> =>
+    run(
+      () => {
+        const img = capture();
+        return img ? api.detectFaces(img) : null;
+      },
+      { fromInterval },
+    );
 
   useInterval(() => void analyze(true), autoMode && active ? 800 : null);
 
   const handleStop = (): void => {
     stop();
-    setResult(null);
+    reset();
+  };
+
+  const toggleAuto = (): void => {
+    // Desligar o contínuo descarta a resposta pendente.
+    if (autoMode) cancel();
+    setAutoMode((v) => !v);
   };
 
   return (
@@ -66,9 +66,7 @@ export function DetectionPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => {
-              setAutoMode((v) => !v);
-            }}
+            onClick={toggleAuto}
             disabled={!active}
             type="button"
           >
@@ -105,14 +103,14 @@ export function DetectionPage(): React.JSX.Element {
                 <span>
                   {face.width}×{face.height}px
                 </span>
-                <span>Confiança</span>
-                <span>
+                <span title={SIZE_HINT}>Tamanho relativo</span>
+                <span title={SIZE_HINT}>
                   <div className="confidence-bar">
                     <div
                       className="confidence-fill"
                       style={{ width: `${String(face.confidence * 100)}%` }}
                     />
-                    <span>{(face.confidence * 100).toFixed(0)}%</span>
+                    <span>{formatDecimal(face.confidence)}</span>
                   </div>
                 </span>
               </div>

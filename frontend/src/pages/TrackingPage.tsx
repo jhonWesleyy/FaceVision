@@ -5,9 +5,10 @@
 import { useState } from "react";
 import { CameraFeed } from "@/components/CameraFeed";
 import { ResultPanel } from "@/components/ResultPanel";
+import { useAnalysis } from "@/hooks/useAnalysis";
 import { useCamera } from "@/hooks/useCamera";
 import { useInterval } from "@/hooks/useInterval";
-import { api, uiErrorMessage } from "@/services/api";
+import { api } from "@/services/api";
 import type { TrackingResult } from "@/types/api";
 
 const POSE_EMOJI: Record<string, string> = {
@@ -20,30 +21,25 @@ const POSE_EMOJI: Record<string, string> = {
 
 export function TrackingPage(): React.JSX.Element {
   const { videoRef, canvasRef, active, error, start, stop, capture } = useCamera();
-  const [result, setResult] = useState<TrackingResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const { result, loading, error: apiError, run, cancel, reset } = useAnalysis<TrackingResult>();
   const [autoMode, setAutoMode] = useState(false);
 
-  const analyze = async (fromInterval = false): Promise<void> => {
-    const img = capture();
-    if (!img) return;
-
-    setLoading(true);
-    setApiError(null);
-
-    try {
-      const data = await api.getLandmarks(img);
-      setResult(data);
-    } catch (err) {
-      const message = uiErrorMessage(err, fromInterval);
-      if (message !== null) setApiError(message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const analyze = (fromInterval = false): Promise<void> =>
+    run(
+      () => {
+        const img = capture();
+        return img ? api.getLandmarks(img) : null;
+      },
+      { fromInterval },
+    );
 
   useInterval(() => void analyze(true), autoMode && active ? 700 : null);
+
+  const toggleAuto = (): void => {
+    // Desligar o contínuo descarta a resposta pendente.
+    if (autoMode) cancel();
+    setAutoMode((v) => !v);
+  };
 
   return (
     <div className="page-layout">
@@ -57,7 +53,7 @@ export function TrackingPage(): React.JSX.Element {
           onStart={() => void start()}
           onStop={() => {
             stop();
-            setResult(null);
+            reset();
           }}
         />
 
@@ -72,9 +68,7 @@ export function TrackingPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => {
-              setAutoMode((v) => !v);
-            }}
+            onClick={toggleAuto}
             disabled={!active}
             type="button"
           >
@@ -97,11 +91,11 @@ export function TrackingPage(): React.JSX.Element {
               : []
           }
         >
-          {!result?.landmarks_available && result && (
-            <div className="info-box">
-              ℹ️ Instale <code>dlib</code> e baixe o modelo{" "}
-              <code>shape_predictor_68_face_landmarks.dat</code> para landmarks completos.
-            </div>
+          {/* Aviso discreto: o resultado do fallback (caixas dos rostos) continua abaixo. */}
+          {result?.landmarks_status && (
+            <p className="info-box" role="note">
+              ℹ️ {result.landmarks_status}
+            </p>
           )}
 
           {result?.faces.map((face, i) => (

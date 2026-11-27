@@ -117,6 +117,9 @@ function messageFor(status: number, detail: string | null): string {
       return (
         detail ?? "Nome já cadastrado. Remova o registro existente antes de cadastrar de novo."
       );
+    case 413:
+      // Mensagem fixa: atrás de um proxy o 413 pode chegar sem corpo.
+      return "Imagem grande demais para enviar ao servidor. Tente com uma imagem menor.";
     case 429:
       return "Servidor ocupado processando outras imagens. Tente de novo em instantes.";
     case 503:

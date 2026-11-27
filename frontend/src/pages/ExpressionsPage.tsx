@@ -1,14 +1,20 @@
 /**
- * Página de análise de expressões faciais com barras de probabilidade.
+ * Página de análise de expressões faciais.
+ *
+ * Com DeepFace mostra os scores do modelo por expressão. Com a heurística (valores fixos por
+ * brilho e contraste) mostra só a expressão dominante marcada como estimativa aproximada,
+ * sem porcentagens nem barras, para não parecer uma probabilidade.
  */
 
 import { useState } from "react";
 import { CameraFeed } from "@/components/CameraFeed";
 import { ResultPanel } from "@/components/ResultPanel";
+import { useAnalysis } from "@/hooks/useAnalysis";
 import { useCamera } from "@/hooks/useCamera";
 import { useInterval } from "@/hooks/useInterval";
-import { api, uiErrorMessage } from "@/services/api";
+import { api } from "@/services/api";
 import type { ExpressionsResponse } from "@/types/api";
+import { formatDecimal } from "@/utils/format";
 
 const EXPRESSION_EMOJI: Record<string, string> = {
   Feliz: "😄",
@@ -32,30 +38,32 @@ const EXPRESSION_COLOR: Record<string, string> = {
 
 export function ExpressionsPage(): React.JSX.Element {
   const { videoRef, canvasRef, active, error, start, stop, capture } = useCamera();
-  const [result, setResult] = useState<ExpressionsResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const {
+    result,
+    loading,
+    error: apiError,
+    run,
+    cancel,
+    reset,
+  } = useAnalysis<ExpressionsResponse>();
   const [autoMode, setAutoMode] = useState(false);
 
-  const analyze = async (fromInterval = false): Promise<void> => {
-    const img = capture();
-    if (!img) return;
-
-    setLoading(true);
-    setApiError(null);
-
-    try {
-      const data = await api.analyzeExpressions(img);
-      setResult(data);
-    } catch (err) {
-      const message = uiErrorMessage(err, fromInterval);
-      if (message !== null) setApiError(message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const analyze = (fromInterval = false): Promise<void> =>
+    run(
+      () => {
+        const img = capture();
+        return img ? api.analyzeExpressions(img) : null;
+      },
+      { fromInterval },
+    );
 
   useInterval(() => void analyze(true), autoMode && active ? 900 : null);
+
+  const toggleAuto = (): void => {
+    // Desligar o contínuo descarta a resposta pendente.
+    if (autoMode) cancel();
+    setAutoMode((v) => !v);
+  };
 
   return (
     <div className="page-layout">
@@ -69,7 +77,7 @@ export function ExpressionsPage(): React.JSX.Element {
           onStart={() => void start()}
           onStop={() => {
             stop();
-            setResult(null);
+            reset();
           }}
         />
 
@@ -84,9 +92,7 @@ export function ExpressionsPage(): React.JSX.Element {
           </button>
           <button
             className={`btn-toggle ${autoMode ? "active" : ""}`}
-            onClick={() => {
-              setAutoMode((v) => !v);
-            }}
+            onClick={toggleAuto}
             disabled={!active}
             type="button"
           >
@@ -117,33 +123,39 @@ export function ExpressionsPage(): React.JSX.Element {
                   >
                     {face.expression}
                   </div>
-                  <div className="expression-confidence">
-                    {(face.confidence * 100).toFixed(1)}% confiança
-                  </div>
+                  {face.method === "heuristic" ? (
+                    <span className="estimate-badge">estimativa aproximada</span>
+                  ) : (
+                    <div className="expression-confidence">
+                      {formatDecimal(face.confidence * 100, 1)}% (score do modelo)
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div className="expression-bars">
-                {Object.entries(face.scores)
-                  .sort(([, a], [, b]) => b - a)
-                  .map(([expr, score]) => (
-                    <div key={expr} className="expr-bar-row">
-                      <span className="expr-bar-label">
-                        {EXPRESSION_EMOJI[expr] ?? "🙂"} {expr}
-                      </span>
-                      <div className="expr-bar-track">
-                        <div
-                          className="expr-bar-fill"
-                          style={{
-                            width: `${String(score * 100)}%`,
-                            background: EXPRESSION_COLOR[expr] ?? "#666",
-                          }}
-                        />
+              {face.method !== "heuristic" && (
+                <div className="expression-bars">
+                  {Object.entries(face.scores)
+                    .sort(([, a], [, b]) => b - a)
+                    .map(([expr, score]) => (
+                      <div key={expr} className="expr-bar-row">
+                        <span className="expr-bar-label">
+                          {EXPRESSION_EMOJI[expr] ?? "🙂"} {expr}
+                        </span>
+                        <div className="expr-bar-track">
+                          <div
+                            className="expr-bar-fill"
+                            style={{
+                              width: `${String(score * 100)}%`,
+                              background: EXPRESSION_COLOR[expr] ?? "#666",
+                            }}
+                          />
+                        </div>
+                        <span className="expr-bar-pct">{(score * 100).toFixed(0)}%</span>
                       </div>
-                      <span className="expr-bar-pct">{(score * 100).toFixed(0)}%</span>
-                    </div>
-                  ))}
-              </div>
+                    ))}
+                </div>
+              )}
             </div>
           ))}
 

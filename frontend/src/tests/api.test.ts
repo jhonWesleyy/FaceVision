@@ -98,7 +98,7 @@ describe("rotas sem autenticação", () => {
     [
       "getLandmarks",
       () => api.getLandmarks("img"),
-      { landmarks_available: false, faces: [], annotated_image: "" },
+      { landmarks_available: false, landmarks_status: null, faces: [], annotated_image: "" },
     ],
     [
       "analyzeExpressions",
@@ -199,6 +199,19 @@ describe("leitura biométrica exige chave", () => {
   });
 });
 
+// ── 413: corpo grande demais ────────────────────────────────────────────────
+
+describe("imagem grande demais (413)", () => {
+  it("mensagem clara mesmo quando o proxy devolve o 413 sem corpo", async () => {
+    mockFetchError(null, 413);
+    const err: unknown = await api.detectFaces("img").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect((err as ApiRequestError).status).toBe(413);
+    expect((err as Error).message).toMatch(/Imagem grande demais/);
+    expect(uiErrorMessage(err, true)).toMatch(/Imagem grande demais/);
+  });
+});
+
 // ── 429 e classificação de erros ────────────────────────────────────────────
 
 describe("servidor ocupado (429)", () => {
@@ -262,7 +275,12 @@ describe("api.listRegistered", () => {
 
 describe("api.getLandmarks", () => {
   it("chama POST /api/tracking/landmarks", async () => {
-    mockFetch({ landmarks_available: false, faces: [], annotated_image: "" });
+    mockFetch({
+      landmarks_available: false,
+      landmarks_status: null,
+      faces: [],
+      annotated_image: "",
+    });
     const result = await api.getLandmarks("img");
     expect(result.faces).toEqual([]);
   });
