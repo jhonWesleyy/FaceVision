@@ -1,9 +1,10 @@
 /**
  * Página de análise de expressões faciais.
  *
- * Com DeepFace mostra os scores do modelo por expressão. Com a heurística (valores fixos por
- * brilho e contraste) mostra só a expressão dominante marcada como estimativa aproximada,
- * sem porcentagens nem barras, para não parecer uma probabilidade.
+ * Com DeepFace mostra os scores do modelo por expressão em decimal (0–1), sem "%": são a saída
+ * do modelo, não probabilidades calibradas. Com a heurística (valores fixos por brilho e
+ * contraste) mostra só a expressão dominante marcada como estimativa aproximada, sem números
+ * nem barras.
  */
 
 import { useState } from "react";
@@ -127,7 +128,7 @@ export function ExpressionsPage(): React.JSX.Element {
                     <span className="estimate-badge">estimativa aproximada</span>
                   ) : (
                     <div className="expression-confidence">
-                      {formatDecimal(face.confidence * 100, 1)}% (score do modelo)
+                      score do modelo: {formatDecimal(face.confidence)}
                     </div>
                   )}
                 </div>
@@ -151,7 +152,7 @@ export function ExpressionsPage(): React.JSX.Element {
                             }}
                           />
                         </div>
-                        <span className="expr-bar-pct">{(score * 100).toFixed(0)}%</span>
+                        <span className="expr-bar-pct">{formatDecimal(score)}</span>
                       </div>
                     ))}
                 </div>

@@ -25,6 +25,7 @@
 - [Como rodar](#como-rodar)
 - [Acesso pelo celular](#acesso-pelo-celular)
 - [API Reference](#api-reference)
+- [Privacidade e dados biométricos](#privacidade-e-dados-biométricos)
 - [Testes](#testes)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Variáveis de ambiente](#variáveis-de-ambiente)
@@ -277,6 +278,23 @@ A documentação interativa completa está em **http://localhost:8000/docs** ap�
   sem fila. O limite não é por IP: atrás do proxy do Vite e do Ngrok todo cliente chega como
   `127.0.0.1`. No modo contínuo a interface descarta o quadro recusado em silêncio.
 
+### Limites de requisição
+
+| Situação | Resposta | Valor |
+|----------|----------|-------|
+| Corpo HTTP grande demais | **413** | acima de 5.065.536 bytes (`MAX_REQUEST_BODY_BYTES` em `services/limits.py`: o limite do Base64 + 64 KiB para o resto do JSON) |
+| Campo `image` grande demais | **422** | Base64 com mais de 5.000.000 caracteres (`MAX_IMAGE_B64_CHARS` em `models/schemas.py`, cerca de 3,7 MB de imagem) |
+| Imagem inválida ou com resolução alta demais | **400** | Base64 inválido, formato fora de JPEG/PNG/WebP ou mais pixels que 1920×1080 (`MAX_IMAGE_PIXELS`) |
+| Servidor ocupado | **429** | mais de `FACEVISION_MAX_CONCURRENT` imagens ao mesmo tempo (padrão 2), com `Retry-After: 1` |
+
+- O 413 vem do `BodySizeLimitMiddleware`, que age **antes** de o JSON ser lido. Com
+  `Content-Length` acima do limite, o corpo é descartado sem ser guardado e a resposta sai com
+  `Connection: close`. Isso também funciona atrás do proxy do Vite e do Ngrok. Um corpo sem
+  `Content-Length` (chunked) é cortado ao passar do limite.
+- Os limites de 413, 422 e 400 **não são configuráveis** por variável de ambiente; só o
+  limite de concorrência é. O frontend pede 640×480 à câmera e envia quadros em JPEG, bem
+  abaixo dos limites.
+
 ### Health
 
 ```http
@@ -296,12 +314,17 @@ Content-Type: application/json
 ```
 ```json
 {
-  "faces": [{ "x": 120, "y": 80, "width": 140, "height": 160, "confidence": 0.87 }],
+  "faces": [{ "x": 120, "y": 80, "width": 140, "height": 160, "confidence": 0.91 }],
   "face_count": 1,
   "processing_time_ms": 34.2,
   "annotated_image": "<base64>"
 }
 ```
+
+> **`confidence` na detecção é um tamanho relativo, não uma confiança.** É uma heurística,
+> não uma probabilidade: área do rosto dividida por 8% da área do quadro, limitada a 0,5–1,0
+> (no exemplo, 140×160 num quadro 640×480 dá 0,91). O Haar Cascade não dá confiança; o nome do
+> campo foi mantido por compatibilidade. A interface mostra o valor como "Tamanho relativo".
 
 ### Reconhecimento
 
@@ -316,6 +339,27 @@ GET  /api/recognition/registered
 DELETE /api/recognition/registered/{name}   # {name:path}: aceita nomes legados com "/"
 DELETE /api/recognition/registered          # apaga tudo — só pela API (exige X-API-Key)
 ```
+
+Resposta de `recognize`:
+
+```json
+{
+  "recognized": [{
+    "name": "João Silva",
+    "confidence": 0.58,
+    "location": { "top": 60, "right": 280, "bottom": 240, "left": 100 }
+  }],
+  "unknown_count": 0,
+  "annotated_image": "<base64>"
+}
+```
+
+- **`confidence` no reconhecimento é uma similaridade, não uma confiança:** `1 − distância
+  euclidiana` entre o embedding do rosto da imagem e o cadastro mais próximo. **Não é
+  probabilidade** de a identificação estar correta. O nome do campo foi mantido por
+  compatibilidade; a interface mostra o valor como "Similaridade". Um rosto só entra em
+  `recognized` quando a distância é ≤ `tolerance` (com o padrão 0,6, a similaridade fica ≥ 0,4);
+  os demais contam em `unknown_count`.
 
 - **Cadastro:** o nome passa por `strip` + normalização Unicode NFC e é recusado (422) se ficar
   vazio, tiver `/` ou caracteres de controle, ou passar de 100 caracteres. Formas Unicode
@@ -337,14 +381,38 @@ POST /api/tracking/landmarks
 ```json
 {
   "landmarks_available": true,
+  "landmarks_status": null,
   "faces": [{
     "landmarks": [{ "x": 120, "y": 80 }, "...68 pontos"],
-    "head_pose": { "pitch": -5.2, "yaw": 12.1, "roll": 0.3, "direction": "Frente" },
+    "head_pose": { "pitch": 3.1, "yaw": 22.4, "roll": -1.8, "direction": "Virado para direita" },
     "box": { "top": 60, "right": 280, "bottom": 240, "left": 100 }
   }],
   "annotated_image": "<base64>"
 }
 ```
+
+**Pose da cabeça:** ângulos em graus, no referencial da **pessoa filmada** (imagem não
+espelhada, como o navegador captura).
+
+| Ângulo | Sinal positivo |
+|--------|----------------|
+| `pitch` | olhando para **cima** (negativo: para baixo) |
+| `yaw` | virado para a **direita da pessoa**, que aparece à esquerda da imagem (negativo: para a esquerda dela) |
+| `roll` | cabeça girada no sentido **horário** na imagem |
+
+`direction` é "Frente" quando `|pitch|` e `|yaw|` ficam abaixo de 15°. Caso contrário, vale o
+eixo que mais se moveu: "Virado para direita/esquerda" (yaw) ou "Olhando para cima/baixo"
+(pitch); no empate, vale o yaw. O `roll` não entra na `direction`. No exemplo, o yaw de 22,4°
+domina, então a direção é "Virado para direita". `head_pose` é `null` quando a estimativa falha.
+
+**Sem landmarks (fallback):** se o dlib não estiver instalado, o modelo
+`shape_predictor_68_face_landmarks.dat` faltar ou falhar ao carregar, a rota continua
+respondendo: localiza os rostos com `face_recognition` e devolve `landmarks_available: false`,
+cada rosto só com `box` (`landmarks: []`, `head_pose: null`) e o motivo em `landmarks_status`.
+Esse motivo é uma mensagem fixa em português, sem caminhos locais nem o texto bruto da exceção,
+para três casos: dlib não instalado, modelo ausente (rode `make models` no backend) ou falha ao
+carregar o modelo. A interface mostra o aviso na página de landmarks. O detalhe técnico (nome do
+arquivo e tipo da exceção) vai só para o log do servidor.
 
 ### Expressões
 
@@ -356,8 +424,8 @@ POST /api/expressions/analyze
 {
   "faces": [{
     "expression": "Feliz",
-    "scores": { "Feliz": 0.87, "Neutro": 0.08, "Surpresa": 0.05 },
-    "confidence": 0.87,
+    "scores": { "Feliz": 0.71, "Neutro": 0.18, "Surpresa": 0.06, "Triste": 0.03, "Raiva": 0.01, "Medo": 0.01, "Nojo": 0.0 },
+    "confidence": 0.71,
     "method": "deepface",
     "face_box": { "top": 60, "right": 280, "bottom": 240, "left": 100 }
   }],
@@ -366,6 +434,18 @@ POST /api/expressions/analyze
 }
 ```
 
+O que `scores` e `confidence` significam depende de `method`:
+
+- **`"deepface"`:** os `scores` são a saída do modelo (0–1 por expressão) e **não são
+  probabilidades calibradas**. `confidence` repete o score da expressão dominante. A interface
+  mostra os valores em decimal ("score do modelo: 0,71"), sem "%".
+- **`"heuristic"`:** quando o DeepFace não está instalado ou falha, os `scores` são **valores
+  fixos** escolhidos pelo brilho e pelo contraste do rosto (ex.: 0,6 / 0,2 / 0,2). É uma
+  estimativa aproximada, **não** uma probabilidade nem uma medida estatística, e `confidence` é
+  só o valor fixo da expressão dominante. A interface mostra apenas a expressão com o selo
+  "estimativa aproximada", sem números nem barras. `method_used` diz qual dos dois caminhos foi
+  usado.
+
 **Tolerância no reconhecimento:**
 
 | Valor | Comportamento | Caso de uso |
@@ -373,6 +453,61 @@ POST /api/expressions/analyze
 | 0.3–0.4 | Muito restritivo | Controle de acesso |
 | 0.5–0.6 | Balanceado (padrão) | Uso geral |
 | 0.7–0.9 | Permissivo | Testes / demos |
+
+---
+
+## Privacidade e dados biométricos
+
+**O que fica guardado.** Para cada pessoa cadastrada, o backend guarda só o **nome** e um
+**embedding**: um vetor de 128 números calculado a partir do rosto. Tudo fica num único arquivo
+local, `backend/data/known_faces.json`, que está no `.gitignore`. **As imagens não são
+armazenadas:** o cadastro e as demais rotas processam a foto em memória e a descartam ao
+responder.
+
+**Proteção que existe de fato:**
+
+- **Permissão 0600:** o arquivo sai com permissão só do dono (0600) a cada gravação. A gravação
+  cria um temporário 0600 e o põe no lugar do arquivo antigo. Um arquivo copiado ou criado por
+  fora e nunca regravado mantém a permissão que tinha. A pasta `data/` segue a umask do sistema.
+- **Gravação atômica:** temporário no mesmo diretório + `fsync` + `os.replace`. Uma falha no
+  meio não corrompe o arquivo anterior, e um arquivo inválido nunca é sobrescrito
+  automaticamente.
+- **Chave de API:** listar nomes, reconhecer, cadastrar e remover exigem `X-API-Key` (veja
+  [API Reference](#api-reference)).
+- **Limite de concorrência** nas rotas de imagem (429 quando ocupado).
+
+**O que não existe:**
+
+- criptografia em repouso: o arquivo é JSON em texto puro;
+- controle de acesso por usuário: a chave é única e compartilhada;
+- registro de auditoria de quem leu, cadastrou ou removeu;
+- política de retenção ou expiração: um cadastro fica até ser removido.
+
+**Riscos fora do controle do app.** Um embedding é um **dado biométrico**: quem copiar o
+`known_faces.json` (backup, sincronização de pasta, outra conta com acesso ao disco, cópia do
+repositório com o arquivo) pode usá-lo para comparar rostos em outro sistema, sem precisar da
+chave de API. A chave só protege o acesso pela API, não o arquivo no disco.
+
+**Como remover:**
+
+- uma pessoa: `DELETE /api/recognition/registered/{name}` (ou o botão de remover na lista da
+  página Reconhecimento);
+- todas: `DELETE /api/recognition/registered` (só pela API);
+- ou apague `backend/data/known_faces.json` **com o backend parado**. Ele é recriado vazio no
+  próximo cadastro.
+
+As duas rotas exigem `X-API-Key`. Cópias e backups que você fez do arquivo não são afetados.
+
+**Envio a terceiros.** O app não envia imagens, embeddings nem resultados a terceiros e não
+tem telemetria. O processamento é todo local (OpenCV, dlib, face_recognition). O DeepFace,
+extra opcional `expressions`, também analisa as imagens localmente, mas **baixa os pesos do
+modelo pela internet na primeira execução**. Eles ficam em `~/.deepface/weights` (ou
+`$DEEPFACE_HOME/.deepface/weights`), e só esses arquivos de pesos trafegam. O modelo de landmarks
+do dlib também é baixado uma vez, por `make models`.
+
+**Ngrok.** Com o túnel ligado, as imagens da câmera passam pelo serviço do Ngrok até o seu
+computador. O que fica acessível para quem tiver a URL está descrito em
+[Acesso pelo celular](#acesso-pelo-celular).
 
 ---
 

@@ -239,5 +239,7 @@ class TestAnnotatedLabel:
     ) -> None:
         assert self._texts(monkeypatch, "heuristic") == ["Feliz (estimativa)"]
 
-    def test_deepface_label_keeps_model_score(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        assert self._texts(monkeypatch, "deepface") == ["Feliz 50%"]
+    def test_deepface_label_is_decimal_score_without_percent(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._texts(monkeypatch, "deepface") == ["Feliz (score 0.50)"]

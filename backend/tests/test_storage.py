@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -132,6 +133,17 @@ class TestSave:
         path = str(tmp_path / "sub" / "db.json")
         save_known_faces({"Ana": _enc(1)}, path)
         assert os.path.exists(path)
+
+    @pytest.mark.skipif(os.name == "nt", reason="permissões POSIX")
+    def test_file_is_owner_only_after_each_save(self, tmp_path: Path) -> None:
+        """O README promete 0600: vale para o arquivo novo e para um regravado."""
+        path = str(tmp_path / "db.json")
+        save_known_faces({"Ana": _enc(1)}, path)
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+        os.chmod(path, 0o644)  # arquivo antigo, criado com a umask
+        save_known_faces({"Ana": _enc(1), "Bia": _enc(2)}, path)
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
     def test_replace_failure_keeps_original(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -26,7 +26,7 @@ Marque uma sessão como concluída somente quando seu critério de aceite for at
 - [x] Sessão 1 — autenticação no frontend e proxy/Ngrok
 - [x] Sessão 2 — armazenamento seguro, validação do cadastro e falhas do DeepFace
 - [x] Sessão 2B — exposição da API: leitura protegida e limite de carga
-- [ ] Sessão 3 — métricas, pose da cabeça, dlib, chamadas periódicas, câmera, payloads e privacidade
+- [x] Sessão 3 — métricas, pose da cabeça, dlib, chamadas periódicas, câmera, payloads e privacidade
 - [ ] Sessão final — revisão integrada e verificações completas
 
 ---
@@ -433,6 +433,101 @@ confirma 429 para a requisição excedente enquanto a primeira roda e `/health` 
 
 Pendências:
 - Teste manual pelo celular (Ngrok) com o modo contínuo e a chave configurada não foi executado.
+
+### Sessão 3 (concluída em 2026-12-07, commits `d8cffb2`, `f2cc046`, `81bcd2f` + fechamento do Escopo E)
+
+O código de A a D entrou nos três commits de 2026-11-24 a 2026-11-27. O fechamento de 2026-12-07
+auditou os critérios contra o código, corrigiu a lacuna do Escopo A no DeepFace, escreveu o
+Escopo E e atualizou o README, que nenhum dos três commits tinha tocado.
+
+Decisões:
+- **A — semântica dos indicadores:** os nomes dos campos foram mantidos por compatibilidade e o
+  contrato não quebrou. O significado de cada um está no `description` (Pydantic) e no
+  comentário espelhado em `types/api.ts`:
+  - detecção `confidence` = tamanho relativo (área ÷ 8% do quadro, limitada a 0,5–1,0);
+  - reconhecimento `confidence` = similaridade 1 − distância, não probabilidade;
+  - expressões: `scores` são do modelo (DeepFace) ou valores fixos (heurística).
+
+  A interface usa os rótulos "Tamanho relativo" e "Similaridade", em decimal (`formatDecimal`),
+  sem "%". A heurística mostra só a expressão com o selo "estimativa aproximada". **Correção de
+  2026-12-07 (decisão do usuário):** o DeepFace ainda mostrava "87,0% (score do modelo)", "%" nas
+  barras e "Feliz 50%" na imagem anotada. Agora mostra "score do modelo: 0,87", barras com o
+  valor em decimal e "Feliz (score 0.50)" na imagem. Testes: `pages.test.tsx` (sem "%" em
+  nenhuma página) e `test_expressions.py::TestAnnotatedLabel`.
+- **B — dlib:** `load_landmarks()` separa três falhas: dlib ausente, modelo ausente e falha ao
+  carregar. Cada uma gera um log `warning` com o nome do arquivo e o tipo da exceção, nunca o
+  caminho nem a mensagem bruta, e vira uma mensagem fixa em `TrackingResult.landmarks_status`
+  (`str | None`, espelhado em TS). O fallback via `face_recognition` foi preservado. A
+  `TrackingPage` mostra o aviso. Testes: `test_tracking.py::TestLoadLandmarks` (4 casos,
+  inclusive caminho ausente do log e do status) e `TestTrackingFallback` (HTTP).
+- **B2 — pose:** o modelo 3D foi levado para a convenção da câmera com `diag(1, −1, −1)`
+  (rotação, não espelho), o solver passou a ser o `SOLVEPNP_SQPNP` e soluções com
+  `tvec[2] <= 0` são rejeitadas. A parte geométrica foi extraída para
+  `_head_pose_from_points`. Convenção: pitch > 0 = para cima; yaw > 0 = direita da pessoa;
+  roll > 0 = horário. Para a `direction`, o limiar é 15° e vale o eixo que mais se moveu (yaw no
+  empate). Testes por projeção (`cv2.projectPoints`) cobrem frontal, nariz para baixo, nariz
+  para cima, os dois lados e roll puro.
+- **C — contínuo e câmera:** o hook `useAnalysis` processa um quadro por vez (o tick é pulado
+  enquanto há requisição pendente) e usa uma geração para descartar respostas obsoletas depois
+  de `cancel()`, desmonte, parar a câmera ou desligar o contínuo. O `useCamera` também usa
+  geração: um stream que chega depois de `stop()` ou do desmonte, ou cujo `play()` falha, tem as
+  tracks paradas. Testes: `useAnalysis.test.ts`, `useCameraLifecycle.test.tsx` e
+  `pages.test.tsx`.
+- **D — payload:**
+  - `MAX_IMAGE_B64_CHARS = 5_000_000` foi mantido, com medições na justificativa do
+    `schemas.py`; acima disso a resposta é 422 em pt-BR.
+  - Novo `BodySizeLimitMiddleware` (`services/limits.py`): **413** acima de
+    `MAX_REQUEST_BODY_BYTES = 5_065_536` (Base64 + 64 KiB). Com `Content-Length` o corpo é
+    descartado (com teto de 2× o limite) e a resposta sai com `Connection: close`, para o 413
+    atravessar os proxies do Vite e do Ngrok; um corpo chunked é cortado no meio.
+  - O limite não é configurável por env, de propósito: nenhuma variável nova, e o
+    `.env.example` não mudou.
+  - Testes: `test_main.py::TestPayloadLimits` e `test_limits.py::TestBodyDiscard`.
+- **E — privacidade:** nova seção "Privacidade e dados biométricos" no README. Ela cobre:
+  - o que fica guardado: nome + 128 números em `backend/data/known_faces.json`, sem imagens;
+  - a proteção que existe: 0600 a cada gravação, gravação atômica, chave para ler e escrever e
+    limite de concorrência;
+  - o que não existe: criptografia em repouso, controle por usuário, auditoria e retenção;
+  - o risco de cópia do arquivo;
+  - a remoção: duas rotas DELETE ou apagar o arquivo com o backend parado;
+  - os downloads da primeira execução: só os pesos do DeepFace e o modelo do dlib, com nada
+    enviado a terceiros;
+  - um link para o aviso do Ngrok.
+
+  Não há alegação de conformidade legal. O 0600 não tinha teste: foi criado
+  `test_storage.py::TestSave::test_file_is_owner_only_after_each_save`.
+- **README alinhado:**
+  - `confidence` explicado por rota, com exemplo de resposta do `recognize`;
+  - `scores` do DeepFace × heurística;
+  - `landmarks_status` e o fallback;
+  - tabela "Limites de requisição" (413/422/400/429 com os valores reais);
+  - convenção de sinais da pose, com o exemplo `head_pose` 3.1/22.4/−1.8 "Virado para direita".
+
+Verificações (2026-12-07, macOS, Python 3.12, Node 26.14):
+- `make check` em `backend/`: ruff ok, mypy ok (25 arquivos), **216 testes** passando;
+- `npm run check` em `frontend/`: tsc ok, eslint ok, **110 testes** (6 arquivos) passando;
+- `npm run build`: ok.
+
+Cada comportamento HTTP citado no README tem teste: 413 (`test_main.py`, 3 casos), 422 do Base64
+(`test_main.py`, `test_detection.py`), 400 (várias rotas), 429 (`test_limits.py`) e
+`landmarks_status` (`test_tracking.py`).
+
+Pendências (→ Sessão final):
+- 8 avisos de `act(...)` nos testes do frontend: 6 no `FaceList` (antigos) e **2 novos no
+  `DetectionPage`**, vindos do `pages.test.tsx` da Sessão 3. Os testes passam, mas os avisos
+  sujam a saída.
+- Depreciação do `httpx` no `TestClient` do Starlette (aviso no pytest).
+- README: versões da stack, Python 3.12, contagem e tabela de testes, árvore do projeto (faltam
+  `test_storage.py`, `test_limits.py`, `test_tracking.py`, `test_expressions.py`,
+  `useAnalysis.ts`, `ApiKeyField.tsx`, `pages.test.tsx` etc.) e licença.
+- DeepFace real não testado. Falta confirmar o formato dos scores, o texto "score do modelo"
+  com valores reais e o host exato de onde ele baixa os pesos: só o `weight_utils.py`
+  upstream foi lido; o `Emotion.py` deu 404. O README diz apenas que ele baixa pela internet
+  para `~/.deepface/weights`.
+- A pasta `backend/data/` é criada com a umask do sistema. Restringi-la (0700) seria mudança de
+  comportamento: fica só documentado.
+- Teste manual pelo celular (Ngrok) com o modo contínuo, a pose real e o aviso de landmarks
+  não foi executado.
 
 ### Revisão do plano (2026-11-11)
 

@@ -191,7 +191,7 @@ describe("rótulos dos indicadores", () => {
     expect(document.querySelector(".expression-bars")).toBeNull();
   });
 
-  it("expressões com DeepFace: mantém scores do modelo e barras", async () => {
+  it("expressões com DeepFace: scores do modelo em decimal, com barras e sem '%'", async () => {
     const data: ExpressionsResponse = {
       faces: [expression("deepface")],
       annotated_image: "",
@@ -201,8 +201,10 @@ describe("rótulos dos indicadores", () => {
     render(<ExpressionsPage />);
     fireEvent.click(screen.getByRole("button", { name: /Analisar Expressão/ }));
 
-    expect(await screen.findByText(/score do modelo/)).toBeInTheDocument();
+    expect(await screen.findByText("score do modelo: 0,50")).toBeInTheDocument();
     expect(document.querySelectorAll(".expr-bar-row")).toHaveLength(3);
+    expect(panelText()).toContain("0,30");
+    expect(panelText()).not.toContain("%");
     expect(panelText()).not.toMatch(/confiança/i);
   });
 

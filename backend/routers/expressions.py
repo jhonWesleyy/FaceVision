@@ -206,11 +206,12 @@ def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
         cv2.rectangle(annotated, (b.left, b.top), (b.right, b.bottom), color, 2)
         cv2.rectangle(annotated, (b.left, b.bottom - 34), (b.right, b.bottom), color, cv2.FILLED)
 
-        # Na heurística os valores são fixos: mostrar "%" sugeriria uma probabilidade.
+        # Nunca em "%": sugeriria uma probabilidade. Na heurística os valores são fixos (só o
+        # selo de estimativa); no DeepFace o score do modelo vai em decimal.
         if face.method == "heuristic":
             label = f"{face.expression} (estimativa)"
         else:
-            label = f"{face.expression} {face.confidence:.0%}"
+            label = f"{face.expression} (score {face.confidence:.2f})"
         cv2.putText(
             annotated,
             label,

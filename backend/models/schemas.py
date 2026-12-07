@@ -232,7 +232,8 @@ class ExpressionResult(BaseModel):
     scores: dict[str, float] = Field(
         ...,
         description=(
-            "method='deepface': scores do modelo por expressão (0-1). "
+            "method='deepface': scores de saída do modelo por expressão (0-1), "
+            "não são probabilidades calibradas. "
             "method='heuristic': valores fixos escolhidos por brilho e contraste do rosto, "
             "uma estimativa aproximada; não são probabilidades nem medida estatística."
         ),
