@@ -177,4 +177,4 @@ teste manual no celular ainda pendente.)*
 
 - [x] Atualizar README (comandos novos, Python 3.12, `install-full`, contagem real de testes).
 - [x] Rodar tudo do zero uma última vez: `make check`, `npm run check`, `npm run build`.
-- [ ] Commit final.
+- [x] Commit final. *(`8a9fa50`, 2026-12-08)*
