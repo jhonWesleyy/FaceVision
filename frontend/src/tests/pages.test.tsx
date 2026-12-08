@@ -93,8 +93,11 @@ describe("modo contínuo", () => {
       first.resolve(detection(0.6));
       await first.promise;
     });
-    act(() => {
+    // Assíncrono: o tick dispara a 2ª detecção, que resolve numa microtask; o `await act`
+    // aplica o resultado dentro do act. `waitFor` não serve aqui porque os timers são falsos.
+    await act(async () => {
       vi.advanceTimersByTime(800);
+      await Promise.resolve();
     });
     expect(detect).toHaveBeenCalledTimes(2);
   });

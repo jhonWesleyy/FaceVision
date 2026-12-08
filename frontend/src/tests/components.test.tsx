@@ -437,16 +437,25 @@ describe("RecognitionPage sem chave", () => {
     globalThis.fetch = vi.fn();
   });
 
-  it("orienta e desabilita Reconhecer e Contínuo", () => {
+  it("orienta e desabilita Reconhecer e Contínuo", async () => {
     render(<RecognitionPage />);
+    // Espera o FaceList terminar de carregar (sem chave, ele pede a chave), para que nenhuma
+    // atualização de estado aconteça depois do fim do teste.
+    expect(await screen.findByText(/para ver os rostos registrados/i)).toBeInTheDocument();
     expect(screen.getByText(/Configure a chave de API acima para reconhecer/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Reconhecer/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Contínuo/ })).toBeDisabled();
   });
 
-  it("com chave: não mostra a orientação de reconhecimento", () => {
+  it("com chave: não mostra a orientação de reconhecimento", async () => {
     setApiKey(CHAVE_TESTE);
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: (): Promise<{ names: string[]; total: number }> =>
+        Promise.resolve({ names: [], total: 0 }),
+    });
     render(<RecognitionPage />);
+    expect(await screen.findByText("Nenhum rosto registrado ainda.")).toBeInTheDocument();
     expect(screen.queryByText(/Configure a chave de API acima para reconhecer/i)).toBeNull();
   });
 });

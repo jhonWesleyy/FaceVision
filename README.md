@@ -2,13 +2,13 @@
 
 > Plataforma de reconhecimento facial em tempo real — FastAPI · OpenCV · face_recognition · React · TypeScript
 
-![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat&logo=fastapi&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.158-009688?style=flat&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat&logo=typescript&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat&logo=typescript&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?style=flat)
 ![Ruff](https://img.shields.io/badge/Ruff-linter-D7FF64?style=flat)
-![License](https://img.shields.io/badge/license-MIT-green?style=flat)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
 
 ---
 
@@ -66,7 +66,7 @@ Celular / Navegador (React + TypeScript)
 Vite dev server :5173 (proxy de /api e /health)
         │  HTTP local (127.0.0.1)
         ▼
-Backend FastAPI (Python 3.11+)
+Backend FastAPI (Python 3.12)
   ├── /api/detection   → OpenCV Haar Cascade
   ├── /api/recognition → face_recognition + dlib embeddings
   ├── /api/tracking    → dlib 68 landmarks + cv2.solvePnP
@@ -91,36 +91,39 @@ Frame da câmera → Base64 JPEG → POST /api/* → decode → OpenCV/dlib
 ### Backend
 | Ferramenta | Versão | Papel |
 |------------|--------|-------|
-| Python | 3.11+ | Linguagem |
-| FastAPI | 0.115 | Framework web |
-| uvicorn | 0.30 | Servidor ASGI |
-| OpenCV | 4.10 | Visão computacional |
+| Python | 3.12 | Linguagem (`.python-version`; `requires-python` `>=3.11,<3.13`) |
+| FastAPI | 0.158 | Framework web |
+| uvicorn | 0.54 | Servidor ASGI |
+| OpenCV | 4.14 (`<5`) | Visão computacional |
 | face_recognition | 1.3 | Embeddings faciais |
-| dlib | 19.24 | Landmarks + HOG |
-| DeepFace | 0.0.92 | Expressões (opcional) |
-| Pydantic | 2.8 | Validação e schemas |
+| dlib | 20.0 | Landmarks + HOG |
+| Pillow | 13.0 | Leitura do cabeçalho (limite de resolução) |
+| DeepFace | 0.0.103 | Expressões (extra opcional `expressions`) |
+| Pydantic | 2.14 | Validação e schemas |
 | **uv** | latest | Gerenciador de pacotes |
-| **ruff** | 0.6+ | Linter + formatter |
-| **mypy** | 1.11+ | Tipagem estática |
-| pytest | 8.3 | Testes |
+| **ruff** | 0.17 | Linter + formatter |
+| **mypy** | 2.4 (`strict`) | Tipagem estática |
+| pytest | 9.1 | Testes (TestClient via `httpx2`) |
 
 ### Frontend
 | Ferramenta | Versão | Papel |
 |------------|--------|-------|
 | React | 18.3 | UI |
-| TypeScript | 5.6 | Tipagem estática |
-| Vite | 5.4 | Build tool |
-| Vitest | 2.1 | Testes |
-| Testing Library | 16 | Testes de componentes |
-| ESLint | 9 | Linter |
-| Prettier | 3.3 | Formatter |
+| TypeScript | 5.9 (`strict`) | Tipagem estática |
+| Vite | 7.3 | Dev server, proxy e build |
+| Vitest | 4.1 | Testes (jsdom 25) |
+| Testing Library | 16.3 | Testes de componentes |
+| ESLint | 9.39 + typescript-eslint 8.75 | Linter |
+| Prettier | 3.9 | Formatter |
+
+As versões são as travadas em `backend/uv.lock` e `frontend/package-lock.json`.
 
 ---
 
 ## Pré-requisitos
 
 ### Backend
-- Python 3.11+
+- Python 3.12 (o dlib e o TensorFlow podem não ter suporte a 3.13+; o `uv` usa o `.python-version`)
 - CMake 3.18+ (compilação do dlib)
 - Compilador C++ (`gcc`/`clang`)
 - [uv](https://docs.astral.sh/uv/) instalado
@@ -131,8 +134,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ### Frontend
-- Node.js 18+
-- npm 9+
+- Node.js 20.19+ ou 22.12+ (exigência do Vite 7)
+- npm 10+
 
 ### Acesso externo (celular)
 - Conta gratuita no [Ngrok](https://ngrok.com)
@@ -146,18 +149,25 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```bash
 cd backend
 
-# 1. Instalar todas as dependências (cria .venv automaticamente)
-uv sync --all-extras
+# 1. Instalar dependências de produção + grupo dev (cria .venv automaticamente)
+make install          # = uv sync (sem DeepFace/TensorFlow)
 
 # 2. Baixar o modelo de landmarks do dlib (~100 MB)
-uv run python download_models.py
+make models           # = uv run python download_models.py
+```
+
+Expressões usam o DeepFace só se o extra opcional `expressions` (deepface + tf-keras, que puxa o
+TensorFlow, pesado) estiver instalado; sem ele, a rota cai na heurística do OpenCV:
+
+```bash
+make install-full     # = uv sync --extra expressions
 ```
 
 > **Apple Silicon (M1/M2/M3/M4/M5):** instale `openblas` antes:
 > ```bash
 > brew install openblas cmake
 > export OPENBLAS="$(brew --prefix openblas)"
-> uv sync --all-extras
+> make install
 > ```
 
 > **Linux (Fedora/Ubuntu):** instale as dependências do sistema:
@@ -527,16 +537,23 @@ make test-cov
 # Arquivo específico
 uv run pytest tests/test_detection.py -v
 
-# Por marcador
-uv run pytest -m unit -v
+# Por nome (expressão do -k)
+uv run pytest -k "pose or landmarks" -v
 ```
 
+Contagem de `uv run pytest --collect-only` (2026-12-07): **216 testes em 9 arquivos**.
+
 | Arquivo | Testes | Cobertura |
-|---------|--------|-----------|
-| `test_main.py` | 7 | App, CORS, OpenAPI |
-| `test_face_service.py` | 17 | decode/encode, Haar Cascade |
-| `test_detection.py` | 12 | POST /detect |
-| `test_recognition.py` | 14 | Register, recognize, list, delete |
+|---------|-------:|-----------|
+| `test_main.py` | 26 | App, CORS (`ALLOWED_ORIGINS`), limites de payload (413/422) |
+| `test_face_service.py` | 28 | decode/encode Base64, Haar Cascade, limite de resolução, parser único |
+| `test_detection.py` | 13 | `POST /detect` |
+| `test_recognition.py` | 53 | Cadastro, reconhecimento, listagem, remoção, chave (401/503), duplicado (409), regras de nome, quantidade de rostos, banco corrompido e falha de gravação |
+| `test_storage.py` | 25 | Leitura, gravação atômica, permissão 0600, edição |
+| `test_limits.py` | 24 | Limite de concorrência (429), parse da env, descarte do corpo (413) |
+| `test_tracking.py` | 20 | `POST /landmarks`, geometria da pose, carga do dlib e fallback (`landmarks_status`) |
+| `test_expressions.py` | 22 | `POST /analyze`, DeepFace simulado, rótulo da imagem anotada |
+| `test_download_models.py` | 5 | Download do modelo do dlib |
 
 ### Frontend
 
@@ -548,29 +565,44 @@ npm run test:watch    # modo watch
 npm run test:coverage # com cobertura HTML
 ```
 
+Contagem de `npm test` (2026-12-07): **110 testes em 6 arquivos**.
+
 | Arquivo | Testes | Cobertura |
-|---------|--------|-----------|
-| `api.test.ts` | 12 | Todos os métodos do cliente HTTP |
+|---------|-------:|-----------|
+| `api.test.ts` | 45 | Todos os métodos do cliente HTTP, chave de API, mensagens de 401/409/413/429/503 |
+| `components.test.tsx` | 40 | ResultPanel, CameraFeed, RegisterModal, FaceList, ApiKeyField, RecognitionPage sem chave |
+| `pages.test.tsx` | 9 | Modo contínuo (um quadro por vez) e rótulos dos indicadores |
+| `useAnalysis.test.ts` | 7 | Análise única/contínua, descarte de respostas obsoletas |
 | `useCamera.test.ts` | 5 | Estados, erro de permissão |
-| `components.test.tsx` | 18 | ResultPanel, CameraFeed, Modal, FaceList |
+| `useCameraLifecycle.test.tsx` | 4 | Stream que chega depois de `stop()`/desmonte, falha do `play()` |
+
+Verificação completa: `make check` no backend e `npm run check` + `npm run build` no frontend.
 
 ---
 
 ## Estrutura do projeto
 
 ```
-facevision/
+facial-app/
 ├── .gitignore
+├── LICENSE                     # MIT
 ├── README.md
+├── CLAUDE.md                   # instruções do projeto para o Claude Code
+├── PLANO-CORRECOES.md          # checklist das correções por etapa
+├── PLANO-IMPLEMENTACAO.md      # sessões, decisões e pendências
 │
 ├── backend/
-│   ├── pyproject.toml          # uv + ruff + mypy + pytest
-│   ├── Makefile                # atalhos de desenvolvimento
-│   ├── main.py                 # FastAPI app + CORS + routers
-│   ├── download_models.py      # baixa shape_predictor_68.dat
+│   ├── .python-version         # 3.12
+│   ├── .env.example            # FACEVISION_API_KEY, ALLOWED_ORIGINS, FACEVISION_MAX_CONCURRENT
+│   ├── pyproject.toml          # deps + extra expressions + ruff + mypy + pytest
+│   ├── uv.lock
+│   ├── Makefile                # install, install-full, run, check, models…
+│   ├── main.py                 # FastAPI app + CORS + middleware de limite + routers
+│   ├── download_models.py      # baixa o shape_predictor_68 do dlib
 │   │
 │   ├── models/
-│   │   └── schemas.py          # todos os schemas Pydantic tipados
+│   │   ├── schemas.py          # todos os schemas Pydantic tipados
+│   │   └── *.dat               # modelo dlib (gitignored, ~100 MB)
 │   │
 │   ├── routers/
 │   │   ├── detection.py        # POST /api/detection/detect
@@ -579,26 +611,32 @@ facevision/
 │   │   └── expressions.py      # POST /api/expressions/analyze
 │   │
 │   ├── services/
+│   │   ├── auth.py             # X-API-Key (falha fechada: 503/401)
 │   │   ├── face_service.py     # decode/encode Base64, Haar Cascade
-│   │   └── storage.py          # persistência JSON de embeddings
+│   │   ├── limits.py           # concorrência (429) e corpo HTTP (413)
+│   │   └── storage.py          # persistência JSON de embeddings (atômica, 0600)
 │   │
-│   ├── data/
-│   │   └── known_faces.json    # banco de embeddings (gitignored)
-│   │
-│   ├── models/ (pasta)
-│   │   └── *.dat               # modelo dlib (gitignored, ~100 MB)
+│   ├── data/                   # gitignored
+│   │   └── known_faces.json    # banco de embeddings
 │   │
 │   └── tests/
 │       ├── conftest.py         # fixtures tipadas
 │       ├── test_main.py
 │       ├── test_face_service.py
 │       ├── test_detection.py
-│       └── test_recognition.py
+│       ├── test_recognition.py
+│       ├── test_storage.py
+│       ├── test_limits.py
+│       ├── test_tracking.py
+│       ├── test_expressions.py
+│       └── test_download_models.py
 │
 └── frontend/
+    ├── .env.example            # VITE_API_URL (opcional)
     ├── package.json            # deps + scripts
+    ├── package-lock.json
     ├── tsconfig.json           # TypeScript strict
-    ├── vite.config.ts          # Vite + Vitest
+    ├── vite.config.ts          # Vite (proxy, allowedHosts) + Vitest
     ├── eslint.config.ts        # ESLint 9 flat config
     ├── .prettierrc
     ├── index.html
@@ -606,19 +644,25 @@ facevision/
     └── src/
         ├── main.tsx            # entry point
         ├── App.tsx             # roteamento entre abas
+        ├── index.css
         ├── vite-env.d.ts       # tipos de env vars
         │
         ├── types/
         │   └── api.ts          # interfaces que espelham schemas do backend
         │
         ├── services/
-        │   └── api.ts          # cliente HTTP tipado
+        │   └── api.ts          # cliente HTTP tipado + chave de API
+        │
+        ├── utils/
+        │   └── format.ts       # formatação decimal dos indicadores
         │
         ├── hooks/
         │   ├── useCamera.ts    # webcam, captura, lifecycle
-        │   └── useInterval.ts  # análise contínua
+        │   ├── useAnalysis.ts  # análise única/contínua, um quadro por vez
+        │   └── useInterval.ts  # timer do modo contínuo
         │
         ├── components/
+        │   ├── ApiKeyField.tsx # campo da chave (sessionStorage)
         │   ├── CameraFeed.tsx  # vídeo + overlay anotado
         │   ├── ResultPanel.tsx # painel de resultados
         │   ├── RegisterModal.tsx
@@ -633,8 +677,11 @@ facevision/
         └── tests/
             ├── setup.ts
             ├── api.test.ts
+            ├── components.test.tsx
+            ├── pages.test.tsx
+            ├── useAnalysis.test.ts
             ├── useCamera.test.ts
-            └── components.test.tsx
+            └── useCameraLifecycle.test.tsx
 ```
 
 ---
@@ -666,7 +713,7 @@ Copie `backend/.env.example` para `backend/.env` e preencha: o `make run` carreg
 3. Instale as dependências de dev:
    ```bash
    # Backend
-   cd backend && uv sync --all-extras
+   cd backend && make install   # ou make install-full para o extra expressions
 
    # Frontend
    cd frontend && npm install
@@ -686,7 +733,7 @@ Copie `backend/.env.example` para `backend/.env` e preencha: o `make run` carreg
 
 ## Licença
 
-Distribuído sob a licença MIT. Veja `LICENSE` para mais informações.
+Distribuído sob a licença MIT. Copyright (c) 2026 Jhonatta Wesley. Veja [`LICENSE`](LICENSE).
 
 ---
 

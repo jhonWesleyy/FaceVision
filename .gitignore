@@ -14,7 +14,7 @@ venv/
 .uv/
 
 # Backend data & models
-backend/data/known_faces.json
+backend/data/
 backend/models/*.dat
 backend/models/*.dat.bz2
 backend/.mypy_cache/

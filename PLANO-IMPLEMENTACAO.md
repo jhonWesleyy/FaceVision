@@ -27,7 +27,7 @@ Marque uma sessão como concluída somente quando seu critério de aceite for at
 - [x] Sessão 2 — armazenamento seguro, validação do cadastro e falhas do DeepFace
 - [x] Sessão 2B — exposição da API: leitura protegida e limite de carga
 - [x] Sessão 3 — métricas, pose da cabeça, dlib, chamadas periódicas, câmera, payloads e privacidade
-- [ ] Sessão final — revisão integrada e verificações completas
+- [x] Sessão final — revisão integrada e verificações completas
 
 ---
 
@@ -528,6 +528,84 @@ Pendências (→ Sessão final):
   comportamento: fica só documentado.
 - Teste manual pelo celular (Ngrok) com o modo contínuo, a pose real e o aviso de landmarks
   não foi executado.
+
+### Sessão final (concluída em 2026-12-07, sem commit: o usuário faz o commit final)
+
+Decisões:
+- **Licença (decisão do usuário):** MIT, titular "Jhonatta Wesley", 2026.
+  - `LICENSE` na raiz com o texto oficial;
+  - selo e seção do README apontam para ele;
+  - `license = "MIT"` em `backend/pyproject.toml` e `"license": "MIT"` em `frontend/package.json`.
+- **Revisão integrada (diff `9df3f67..HEAD`):** nenhuma inconsistência de código entre as camadas.
+  - Autenticação: o backend exige `X-API-Key` em register, recognize, GET registered e nos dois
+    DELETE; o `api.ts` usa `auth: true` nas quatro rotas que tem cliente (o "apagar tudo" não
+    tem); a tabela do README bate.
+  - Proxy/Ngrok: `allowedHosts` (`.ngrok-free.app`, `.ngrok.app`), proxy de `/api` e `/health`,
+    os dois `.env.example` e o README dizem o mesmo.
+  - Erros: `messageFor` cobre 401/409/413/429/503. 400/404/422/500 usam o `detail` do backend,
+    que vem em pt-BR e sem dado bruto. `uiErrorMessage` silencia o 429 do contínuo. O README
+    bate.
+  - Contrato: `schemas.py` × `types/api.ts` conferidos campo a campo, inclusive `HealthResponse`.
+- **Higiene:**
+  - histórico (16 commits) sem binários, `.env`, `.dat`, `known_faces.json`, Base64 longo ou
+    segredos;
+  - `backend/.env` é ignorado e não é rastreado;
+  - lacuna corrigida: o `.gitignore` passou de `backend/data/known_faces.json` para
+    `backend/data/`, e assim cobre os `.known_faces.*.tmp` que uma queda no meio da gravação
+    atômica deixa.
+- **Configurações × `9df3f67`:** nada afrouxado.
+  - Ruff: só saíram do `ignore` ANN101/ANN102, regras removidas do próprio ruff.
+  - Mypy: saiu o `cv2.*` do `ignore_missing_imports`, o que endurece.
+  - tsconfig: só ganhou `types`. ESLint: sem mudança.
+  - Vitest: só o `execArgv` justificado na Sessão 1.
+- **Avisos de `act(...)` (8 → 0, só nos testes):**
+  - Os 6 do `FaceList` vinham do `components.test.tsx` › "RecognitionPage sem chave", não do
+    `pages.test.tsx`: os testes eram síncronos e o FaceList terminava de carregar depois deles.
+    Agora esperam o estado final com `findByText` (sem chave: pedido da chave; com chave: lista
+    vazia, com `fetch` simulado).
+  - Os 2 do `DetectionPage` vinham do último tick do teste "um quadro por vez" do
+    `pages.test.tsx`. Ele virou `await act(async () => …)`, porque com timers falsos
+    `waitFor`/`findBy` não avançam o relógio.
+  - Nenhum componente mudou e o `console` não foi silenciado.
+- **Depreciação do httpx:** o caminho oficial é o que o próprio Starlette 1.9 indica no aviso
+  ("install `httpx2` instead"). O `httpx2` 2.18.1 é estável ("Production/Stable"). No grupo
+  `dev`, `httpx>=0.27.2` virou `httpx2>=2.18`, com `uv lock` e `uv sync`. Nenhum teste importa
+  `httpx` direto. O aviso sumiu.
+- **npm audit:** `npm audit fix`, sem `--force` e sem `overrides`. Antes eram 9 alertas (7
+  moderate, 1 high, 1 critical); depois, 0. As versões ficaram dentro do semver do
+  `package.json`:
+  - typescript-eslint 8.72.2 → 8.75.0 (minimatch 10.2.6 → 11.0.11);
+  - ws 8.22.0 → 8.23.1 (via jsdom);
+  - cross-spawn → 7.1.2.
+- **README:**
+  - selos e tabelas da stack com as versões do `uv.lock`/`package-lock.json`;
+  - Python 3.12 e Node `^20.19 || >=22.12` (exigência do Vite 7);
+  - `make install` / `make install-full` (extra `expressions`) / `make models` no lugar de
+    `uv sync --all-extras`, que puxava o TensorFlow;
+  - exemplo `pytest -m unit` trocado por `-k`, porque nenhum teste usa marcador;
+  - tabelas de testes por arquivo com as contagens reais;
+  - árvore refeita a partir do `git ls-files`.
+
+Verificações (2026-12-07, macOS, Python 3.12):
+- `make check` em `backend/`: ruff "All checks passed!", mypy "no issues found in 25 source
+  files", **216 testes** passando (9 arquivos). Resta 1 aviso, o de `pkg_resources` (ver
+  pendências).
+- `npm run check` em `frontend/`: tsc ok, eslint ok (`--max-warnings 0`), **110 testes**
+  (6 arquivos) passando, **0** avisos de `act(...)` e nenhum stderr.
+- `npm run build`: ok. `npm audit`: 0 vulnerabilidades.
+
+Pendências (manuais ou de decisão do usuário):
+- Teste pelo celular via Ngrok com a chave, o modo contínuo, a pose real e o aviso de
+  landmarks: não foi executado.
+- DeepFace real com o extra `expressions`: falta confirmar o formato dos scores e o host de
+  onde ele baixa os pesos.
+- A pasta `backend/data/` é criada com a umask do sistema. Restringi-la a 0700 é decisão de
+  produto.
+- O pytest ainda mostra o `UserWarning` de `pkg_resources`, que vem do
+  `face_recognition_models` (terceiros). Ele está contido pelo `setuptools<81`, e o aviso não
+  foi filtrado.
+- `npm install` avisa que os scripts de instalação de `esbuild` e `fsevents` não estão no
+  `allowScripts`. O build funciona; aprovar ou não é escolha do usuário.
 
 ### Revisão do plano (2026-11-11)
 
