@@ -17,6 +17,8 @@ import type {
   DetectionResult,
   ExpressionsResponse,
   HealthResponse,
+  ImagePayload,
+  RecognizePayload,
   RecognizeResult,
   RegisteredList,
   RegisterResult,
@@ -24,6 +26,14 @@ import type {
 } from "@/types/api";
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "";
+
+/**
+ * A interface mostra a imagem anotada espelhada (`scaleX(-1)` em `.annotated-overlay`),
+ * então pede ao backend os rótulos invertidos para que fiquem legíveis.
+ */
+function imageBody(image: string): ImagePayload {
+  return { image, mirrored: true };
+}
 
 /** Nome do header de autenticação esperado pelo backend. */
 export const API_KEY_HEADER = "X-API-Key";
@@ -206,7 +216,7 @@ export const api = {
   // Detection
   /** Detecta rostos na imagem e retorna bounding boxes anotados. */
   detectFaces: (image: string): Promise<DetectionResult> =>
-    request<DetectionResult>("POST", "/api/detection/detect", { body: { image } }),
+    request<DetectionResult>("POST", "/api/detection/detect", { body: imageBody(image) }),
 
   // Recognition
   /** Registra um novo rosto associado a um nome (exige chave de API). */
@@ -219,7 +229,7 @@ export const api = {
   /** Reconhece rostos na imagem comparando com o banco (exige chave de API). */
   recognizeFaces: (image: string, tolerance = 0.6): Promise<RecognizeResult> =>
     request<RecognizeResult>("POST", "/api/recognition/recognize", {
-      body: { image, tolerance },
+      body: { ...imageBody(image), tolerance } satisfies RecognizePayload,
       auth: true,
     }),
 
@@ -236,10 +246,12 @@ export const api = {
   // Tracking
   /** Detecta 68 landmarks faciais e estima pose da cabeça. */
   getLandmarks: (image: string): Promise<TrackingResult> =>
-    request<TrackingResult>("POST", "/api/tracking/landmarks", { body: { image } }),
+    request<TrackingResult>("POST", "/api/tracking/landmarks", { body: imageBody(image) }),
 
   // Expressions
   /** Analisa expressões faciais e classifica em 7 categorias. */
   analyzeExpressions: (image: string): Promise<ExpressionsResponse> =>
-    request<ExpressionsResponse>("POST", "/api/expressions/analyze", { body: { image } }),
+    request<ExpressionsResponse>("POST", "/api/expressions/analyze", {
+      body: imageBody(image),
+    }),
 } as const;

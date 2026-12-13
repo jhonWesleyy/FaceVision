@@ -20,7 +20,7 @@ from models.schemas import (
     TrackedFace,
     TrackingResult,
 )
-from services.face_service import ImageBGR, decode_image, encode_image
+from services.face_service import ImageBGR, decode_image, draw_label, encode_image
 from services.limits import limit_image_concurrency
 
 if TYPE_CHECKING:
@@ -275,7 +275,7 @@ def _draw_region(
 
 
 def _track_with_dlib(
-    img: ImageBGR, detector: _Detector, predictor: _Predictor
+    img: ImageBGR, detector: _Detector, predictor: _Predictor, *, mirrored: bool = False
 ) -> tuple[list[TrackedFace], ImageBGR]:
     """Detecta landmarks usando dlib (68 pontos) e estima pose."""
     gray = np.asarray(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), dtype=np.uint8)
@@ -310,9 +310,7 @@ def _track_with_dlib(
                 f"{head_pose.direction} | "
                 f"P:{head_pose.pitch:.0f} Y:{head_pose.yaw:.0f} R:{head_pose.roll:.0f}"
             )
-            cv2.putText(
-                annotated, label, (x1, y1 - 8), cv2.FONT_HERSHEY_DUPLEX, 0.45, (0, 200, 255), 1
-            )
+            draw_label(annotated, label, (x1, y1 - 8), 0.45, (0, 200, 255), mirrored=mirrored)
 
         faces.append(
             TrackedFace(
@@ -366,7 +364,9 @@ def get_landmarks(payload: ImagePayload) -> TrackingResult:
 
     state = _LANDMARKS
     if state.detector is not None and state.predictor is not None:
-        faces, annotated = _track_with_dlib(img, state.detector, state.predictor)
+        faces, annotated = _track_with_dlib(
+            img, state.detector, state.predictor, mirrored=payload.mirrored
+        )
     else:
         faces, annotated = _track_fallback(img)
 

@@ -411,3 +411,25 @@ describe("api.deleteRegistered", () => {
     expect(hasApiKey()).toBe(false);
   });
 });
+
+describe("rótulos para a imagem espelhada", () => {
+  beforeEach(() => {
+    setApiKey(CHAVE_TESTE);
+  });
+
+  // A interface exibe a imagem anotada com scaleX(-1): o backend precisa inverter os rótulos.
+  const casos: [string, () => Promise<unknown>][] = [
+    ["detectFaces", () => api.detectFaces("img")],
+    ["recognizeFaces", () => api.recognizeFaces("img")],
+    ["getLandmarks", () => api.getLandmarks("img")],
+    ["analyzeExpressions", () => api.analyzeExpressions("img")],
+  ];
+
+  it.each(casos)("%s envia mirrored: true junto com a imagem", async (_n, call) => {
+    mockFetch({});
+    await call();
+    const body = JSON.parse(fetchCall()[1].body as string) as { image: string; mirrored: boolean };
+    expect(body.image).toBe("img");
+    expect(body.mirrored).toBe(true);
+  });
+});

@@ -5,6 +5,24 @@
 
 // ── Compartilhados ────────────────────────────────────────────────────────────
 
+/** Corpo das rotas de análise (ImagePayload em models/schemas.py). */
+export interface ImagePayload {
+  /** Imagem em Base64, com ou sem prefixo data URL. */
+  image: string;
+  /**
+   * O cliente exibe a imagem anotada espelhada (modo selfie): o backend inverte os rótulos
+   * para ficarem legíveis depois do espelhamento. Caixas, coordenadas e pose não mudam.
+   * Padrão no backend: false.
+   */
+  mirrored?: boolean;
+}
+
+/** Corpo de /api/recognition/recognize (RecognizePayload em models/schemas.py). */
+export interface RecognizePayload extends ImagePayload {
+  /** Tolerância de comparação, de 0.1 a 1.0. Padrão no backend: 0.6. */
+  tolerance?: number;
+}
+
 export interface BoundingBox {
   top: number;
   right: number;

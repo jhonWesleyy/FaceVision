@@ -32,7 +32,7 @@ def detect_faces(payload: ImagePayload) -> DetectionResult:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Imagem inválida: {exc}") from exc
 
-    faces, annotated = detect_faces_opencv(img)
+    faces, annotated = detect_faces_opencv(img, mirrored=payload.mirrored)
     elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
 
     try:

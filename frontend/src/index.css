@@ -147,6 +147,7 @@ html, body, #root {
 }
 .camera-video.visible { opacity: 1; }
 
+/* Espelhada como o vídeo; o backend inverte os rótulos (mirrored: true em services/api.ts). */
 .annotated-overlay {
   position: absolute; inset: 0;
   width: 100%; height: 100%; object-fit: cover;

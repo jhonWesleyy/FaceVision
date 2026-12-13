@@ -20,7 +20,7 @@ from models.schemas import (
     RegisterResult,
 )
 from services.auth import require_api_key
-from services.face_service import decode_image, encode_image
+from services.face_service import decode_image, draw_label, encode_image
 from services.limits import limit_image_concurrency
 from services.storage import FaceEncoding, edit_known_faces, load_known_faces
 
@@ -147,14 +147,13 @@ def recognize_faces(payload: RecognizePayload) -> RecognizeResult:
 
         # Similaridade (1 - distância), não probabilidade: sem "%" para não sugerir isso.
         label = f"{name} (sim. {confidence:.2f})" if name != "Desconhecido" else name
-        cv2.putText(
+        draw_label(
             annotated,
             label,
             (left + 4, bottom - 8),
-            cv2.FONT_HERSHEY_DUPLEX,
             0.5,
             (255, 255, 255),
-            1,
+            mirrored=payload.mirrored,
         )
 
         if name != "Desconhecido":

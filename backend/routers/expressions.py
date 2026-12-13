@@ -11,7 +11,7 @@ import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 
 from models.schemas import BoundingBox, ExpressionResult, ExpressionsResponse, ImagePayload
-from services.face_service import ImageBGR, decode_image, encode_image
+from services.face_service import ImageBGR, decode_image, draw_label, encode_image
 from services.limits import limit_image_concurrency
 
 if TYPE_CHECKING:
@@ -187,12 +187,15 @@ def _run_heuristic(img: ImageBGR) -> list[ExpressionResult]:
         raise HTTPException(status_code=500, detail=_ANALYSIS_FAILED) from exc
 
 
-def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
+def _annotate(
+    img: ImageBGR, results: list[ExpressionResult], *, mirrored: bool = False
+) -> ImageBGR:
     """Desenha expressões detectadas na imagem.
 
     Args:
         img: Imagem BGR original.
         results: Lista de expressões detectadas.
+        mirrored: Rótulos invertidos para exibição espelhada (ver ``draw_label``).
 
     Returns:
         Nova imagem BGR com anotações.
@@ -212,14 +215,8 @@ def _annotate(img: ImageBGR, results: list[ExpressionResult]) -> ImageBGR:
             label = f"{face.expression} (estimativa)"
         else:
             label = f"{face.expression} (score {face.confidence:.2f})"
-        cv2.putText(
-            annotated,
-            label,
-            (b.left + 4, b.bottom - 10),
-            cv2.FONT_HERSHEY_DUPLEX,
-            0.55,
-            (255, 255, 255),
-            1,
+        draw_label(
+            annotated, label, (b.left + 4, b.bottom - 10), 0.55, (255, 255, 255), mirrored=mirrored
         )
 
     return annotated
@@ -259,7 +256,7 @@ def analyze_expressions(payload: ImagePayload) -> ExpressionsResponse:
         faces = _run_heuristic(img)
         method_used = _METHOD_HEURISTIC
 
-    annotated = _annotate(img, faces)
+    annotated = _annotate(img, faces, mirrored=payload.mirrored)
 
     return ExpressionsResponse(
         faces=faces,

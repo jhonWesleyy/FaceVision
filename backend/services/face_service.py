@@ -92,11 +92,43 @@ def encode_image(img: ImageBGR, quality: int = 85) -> str:
     return base64.b64encode(buffer).decode("utf-8")
 
 
-def detect_faces_opencv(img: ImageBGR) -> tuple[list[FaceBox], ImageBGR]:
+# Fonte dos rótulos escritos nas imagens anotadas
+LABEL_FONT = cv2.FONT_HERSHEY_DUPLEX
+
+
+def draw_label(
+    img: ImageBGR,
+    text: str,
+    org: tuple[int, int],
+    scale: float,
+    color: tuple[int, int, int],
+    thickness: int = 1,
+    *,
+    mirrored: bool = False,
+) -> None:
+    """Escreve um rótulo na imagem (in-place), na posição ``org`` (canto inferior esquerdo).
+
+    Com ``mirrored=True`` o texto sai invertido horizontalmente, ocupando a mesma faixa
+    da imagem: é para o cliente que exibe a imagem espelhada (modo selfie), onde ele volta
+    a ficar legível. O resto da imagem não muda.
+    """
+    if not mirrored:
+        cv2.putText(img, text, org, LABEL_FONT, scale, color, thickness)
+        return
+    # Escreve na imagem espelhada, na posição espelhada, e desfaz o espelhamento.
+    (text_width, _), _ = cv2.getTextSize(text, LABEL_FONT, scale, thickness)
+    flipped: ImageBGR = np.ascontiguousarray(cv2.flip(img, 1))
+    mirrored_org = (img.shape[1] - org[0] - int(text_width), org[1])
+    cv2.putText(flipped, text, mirrored_org, LABEL_FONT, scale, color, thickness)
+    img[:] = cv2.flip(flipped, 1)
+
+
+def detect_faces_opencv(img: ImageBGR, *, mirrored: bool = False) -> tuple[list[FaceBox], ImageBGR]:
     """Detecta rostos usando Haar Cascade e retorna bounding boxes e imagem anotada.
 
     Args:
         img: Imagem BGR de entrada. Não é modificada.
+        mirrored: Rótulos invertidos para exibição espelhada (ver ``draw_label``).
 
     Returns:
         Tupla (lista de FaceBox, imagem anotada BGR).
@@ -139,7 +171,7 @@ def detect_faces_opencv(img: ImageBGR) -> tuple[list[FaceBox], ImageBGR]:
 
         # Label
         label = f"Rosto ({w}x{h}px)"
-        cv2.putText(annotated, label, (x, y - 8), cv2.FONT_HERSHEY_DUPLEX, 0.5, color_main, 1)
+        draw_label(annotated, label, (x, y - 8), 0.5, color_main, mirrored=mirrored)
 
         # Olhos dentro da região do rosto
         roi_gray: NDArray[np.uint8] = gray[y : y + h, x : x + w]

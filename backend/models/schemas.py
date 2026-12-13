@@ -31,6 +31,11 @@ def _check_image_size(value: str) -> str:
     return value
 
 
+MIRRORED_DESCRIPTION = (
+    "O cliente exibe a imagem anotada espelhada (modo selfie): os rótulos vêm invertidos "
+    "para ficarem legíveis depois do espelhamento. Caixas, coordenadas e pose não mudam."
+)
+
 # Tipo único do campo de imagem dos payloads; o maxLength continua no OpenAPI.
 ImageBase64 = Annotated[
     str,
@@ -45,6 +50,7 @@ class ImagePayload(BaseModel):
     image: ImageBase64 = Field(
         ..., description="Imagem codificada em Base64 (com ou sem prefixo data URL)."
     )
+    mirrored: bool = Field(default=False, description=MIRRORED_DESCRIPTION)
 
 
 class BoundingBox(BaseModel):
@@ -131,6 +137,7 @@ class RecognizePayload(BaseModel):
 
     image: ImageBase64 = Field(..., description="Imagem em Base64.")
     tolerance: float = Field(default=0.6, ge=0.1, le=1.0, description="Tolerância de comparação.")
+    mirrored: bool = Field(default=False, description=MIRRORED_DESCRIPTION)
 
 
 class RegisterResult(BaseModel):

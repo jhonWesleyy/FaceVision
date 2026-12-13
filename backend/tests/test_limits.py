@@ -137,10 +137,12 @@ class TestConcurrentRequests:
         started = threading.Event()
         finish = threading.Event()
 
-        def blocking_detect(img: ImageBGR) -> tuple[list[FaceBox], ImageBGR]:
+        def blocking_detect(
+            img: ImageBGR, *, mirrored: bool = False
+        ) -> tuple[list[FaceBox], ImageBGR]:
             started.set()
             assert finish.wait(timeout=5)
-            return detect_faces_opencv(img)
+            return detect_faces_opencv(img, mirrored=mirrored)
 
         monkeypatch.setattr(detection_module, "detect_faces_opencv", blocking_detect)
 
