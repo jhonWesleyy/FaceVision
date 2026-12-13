@@ -49,3 +49,7 @@ npm run build
 - `deepface` puxa TensorFlow (pesado) → fica como extra opcional, não entra no `uv sync` padrão.
 - Câmera no celular exige HTTPS → acesso externo via Ngrok.
 - Testes do frontend rodam em jsdom: `MediaStream` não existe lá; use `globalThis`, não `global`.
+- O Vitest roda com `execArgv: ["--no-experimental-webstorage"]` (`vite.config.ts`): no Node 25+
+  o webstorage nativo encobre o do jsdom e `localStorage`/`sessionStorage` viram `undefined`.
+- A CI (`.github/workflows/ci.yml`) compila o dlib a partir do código-fonte (o `uv.lock` não tem
+  wheel) e depende do cache do uv, com chave em `backend/uv.lock`: mudar o lock = recompilar.

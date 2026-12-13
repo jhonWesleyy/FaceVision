@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (lint, mypy, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      # O uv.lock só tem o código-fonte do dlib (sem wheel): ele compila aqui.
+      # O ubuntu-latest costuma trazer CMake e um compilador C++; instala só o que faltar.
+      - name: Ferramentas de compilação do dlib
+        run: |
+          faltando=()
+          command -v cmake >/dev/null || faltando+=(cmake)
+          command -v c++ >/dev/null || faltando+=(build-essential)
+          if [ ${#faltando[@]} -gt 0 ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${faltando[@]}"
+          fi
+          cmake --version | head -n 1
+          c++ --version | head -n 1
+
+      # A chave do cache depende do uv.lock: a wheel do dlib compilada na primeira
+      # execução é reaproveitada enquanto o lock não mudar.
+      # O setup-uv não publica tag maior móvel (v10); por isso a versão completa.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+          cache-python: true
+
+      - name: Python (backend/.python-version)
+        run: uv python install
+
+      - name: Dependências (lock congelado, sem o extra expressions)
+        run: uv sync --locked
+
+      - name: Lint, typecheck e testes
+        run: make check
+
+  frontend:
+    name: Frontend (tsc, eslint, vitest, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Dependências
+        run: npm ci
+
+      - name: Typecheck, lint e testes
+        run: npm run check
+
+      - name: Build
+        run: npm run build

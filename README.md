@@ -2,6 +2,7 @@
 
 > Plataforma de reconhecimento facial em tempo real — FastAPI · OpenCV · face_recognition · React · TypeScript
 
+[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.158-009688?style=flat&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat&logo=react&logoColor=black)
@@ -27,6 +28,7 @@
 - [API Reference](#api-reference)
 - [Privacidade e dados biométricos](#privacidade-e-dados-biométricos)
 - [Testes](#testes)
+- [Integração contínua](#integração-contínua)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Variáveis de ambiente](#variáveis-de-ambiente)
 - [Contribuindo](#contribuindo)
@@ -134,7 +136,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ### Frontend
-- Node.js 20.19+ ou 22.12+ (exigência do Vite 7)
+- Node.js ≥ 20.19 (exigência do Vite 7); a CI usa Node 22
 - npm 10+
 
 ### Acesso externo (celular)
@@ -577,6 +579,21 @@ Contagem de `npm test` (2026-12-07): **110 testes em 6 arquivos**.
 | `useCameraLifecycle.test.tsx` | 4 | Stream que chega depois de `stop()`/desmonte, falha do `play()` |
 
 Verificação completa: `make check` no backend e `npm run check` + `npm run build` no frontend.
+
+---
+
+## Integração contínua
+
+O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda em todo push e pull request na `main` (e manualmente, por `workflow_dispatch`), com dois jobs em paralelo no `ubuntu-latest`:
+
+| Job | O que roda |
+|-----|-----------|
+| `backend` | `uv sync --locked` (Python do `.python-version`, sem o extra `expressions`) e `make check` (ruff + mypy + pytest) |
+| `frontend` | `npm ci`, `npm run check` (tsc + eslint + vitest) e `npm run build`, em Node 22 |
+
+A CI não baixa o modelo `.dat` do dlib, não instala o TensorFlow e não usa `.env` nem segredos: os testes não dependem disso.
+
+**Primeira execução lenta:** o `uv.lock` só traz o código-fonte do dlib, então ele é compilado com CMake + C++ na primeira vez (vários minutos). A wheel compilada fica no cache do uv, com a chave derivada de `backend/uv.lock`; as execuções seguintes a reaproveitam enquanto o lock não mudar.
 
 ---
 
