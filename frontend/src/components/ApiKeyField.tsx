@@ -5,7 +5,7 @@
  * indica apenas que há uma chave configurada, sem exibir o valor.
  */
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { clearApiKey, hasApiKey, setApiKey } from "@/services/api";
 
 interface Props {
@@ -18,6 +18,8 @@ interface Props {
 export function ApiKeyField({ configured, onChange }: Props): React.JSX.Element {
   const [value, setValue] = useState("");
   const [editing, setEditing] = useState(false);
+  // Único por instância: o modal de cadastro pode exibir um segundo campo junto ao da página.
+  const inputId = useId();
 
   const showInput = !configured || editing;
 
@@ -43,10 +45,10 @@ export function ApiKeyField({ configured, onChange }: Props): React.JSX.Element 
     <div className="api-key">
       {showInput ? (
         <div className="field">
-          <label htmlFor="api-key-input">Chave de API</label>
+          <label htmlFor={inputId}>Chave de API</label>
           <div className="api-key-row">
             <input
-              id="api-key-input"
+              id={inputId}
               type="password"
               autoComplete="off"
               spellCheck={false}

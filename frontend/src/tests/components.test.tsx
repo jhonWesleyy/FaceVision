@@ -129,6 +129,7 @@ describe("RegisterModal", () => {
   });
 
   it("mostra erro ao registrar sem nome", async () => {
+    setApiKey(CHAVE_TESTE);
     render(<RegisterModal {...baseProps} />);
     fireEvent.click(screen.getByText("Registrar"));
     expect(await screen.findByText(/Informe um nome/i)).toBeTruthy();
@@ -259,14 +260,33 @@ describe("RegisterModal com chave de API", () => {
     fireEvent.click(screen.getByText("Registrar"));
   }
 
-  it("sem chave: orienta e não chama o backend", async () => {
+  it("sem chave: mostra o campo no modal, desabilita Registrar e não chama o backend", () => {
     const fn = vi.fn();
     globalThis.fetch = fn;
     render(<RegisterModal {...props} />);
     expect(screen.getByText(/Configure a chave de API/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Chave de API")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Registrar" })).toBeDisabled();
     preencherERegistrar();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Configure a chave de API/i);
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("salvar a chave no modal habilita Registrar e avisa a página", () => {
+    const onAuthChange = vi.fn();
+    render(<RegisterModal {...props} onAuthChange={onAuthChange} />);
+    fireEvent.change(screen.getByLabelText("Chave de API"), { target: { value: CHAVE_TESTE } });
+    fireEvent.click(screen.getByText("Salvar chave"));
+    expect(getApiKey()).toBe(CHAVE_TESTE);
+    expect(onAuthChange).toHaveBeenCalled();
+    expect(screen.queryByLabelText("Chave de API")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Registrar" })).toBeEnabled();
+  });
+
+  it("com chave: não mostra o campo de chave", () => {
+    setApiKey(CHAVE_TESTE);
+    render(<RegisterModal {...props} />);
+    expect(screen.queryByLabelText("Chave de API")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Configure a chave de API/i)).not.toBeInTheDocument();
   });
 
   it("401: mensagem clara e avisa a página que a chave foi descartada", async () => {
@@ -278,6 +298,9 @@ describe("RegisterModal com chave de API", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/ausente ou inválida/i);
     expect(onAuthChange).toHaveBeenCalled();
     expect(hasApiKey()).toBe(false);
+    // A chave descartada volta a ser pedida no próprio modal.
+    expect(screen.getByLabelText("Chave de API")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Registrar" })).toBeDisabled();
   });
 
   it("409: mostra que o nome já está cadastrado", async () => {
@@ -457,5 +480,21 @@ describe("RecognitionPage sem chave", () => {
     render(<RecognitionPage />);
     expect(await screen.findByText("Nenhum rosto registrado ainda.")).toBeInTheDocument();
     expect(screen.queryByText(/Configure a chave de API acima para reconhecer/i)).toBeNull();
+  });
+});
+
+// ── ApiKeyField: dois campos na mesma tela ─────────────────────────────────
+
+describe("ApiKeyField duplicado", () => {
+  it("página e modal sem chave: cada rótulo aponta para o seu campo", () => {
+    render(
+      <>
+        <ApiKeyField configured={false} onChange={vi.fn()} />
+        <RegisterModal onClose={vi.fn()} onSuccess={vi.fn()} capturedImage={null} />
+      </>,
+    );
+    const inputs = screen.getAllByLabelText("Chave de API");
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]?.id).not.toBe(inputs[1]?.id);
   });
 });

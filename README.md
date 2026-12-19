@@ -72,7 +72,7 @@ Backend FastAPI (Python 3.12)
   ├── /api/detection   → OpenCV Haar Cascade
   ├── /api/recognition → face_recognition + dlib embeddings
   ├── /api/tracking    → dlib 68 landmarks + cv2.solvePnP
-  └── /api/expressions → DeepFace (ou fallback OpenCV)
+  └── /api/expressions → DeepFace (ou fallback por landmarks)
         │
         ▼
  data/known_faces.json  (banco de embeddings)
@@ -159,11 +159,16 @@ make models           # = uv run python download_models.py
 ```
 
 Expressões usam o DeepFace só se o extra opcional `expressions` (deepface + tf-keras, que puxa o
-TensorFlow, pesado) estiver instalado; sem ele, a rota cai na heurística do OpenCV:
+TensorFlow, pesado) estiver instalado; sem ele, a rota cai na heurística por landmarks:
 
 ```bash
 make install-full     # = uv sync --extra expressions
 ```
+
+> **opencv-contrib:** o deepface traz `opencv-contrib-python-headless` (OpenCV 5), que divide o
+> pacote `cv2` com o `opencv-python` 4.x. Se depois você voltar para `make install`, a remoção do
+> contrib pode apagar arquivos de `cv2/`; nesse caso, rode
+> `uv sync --reinstall-package opencv-python`.
 
 > **Apple Silicon (M1/M2/M3/M4/M5):** instale `openblas` antes:
 > ```bash
@@ -322,8 +327,14 @@ GET /health
 POST /api/detection/detect
 Content-Type: application/json
 
-{ "image": "<base64>" }
+{ "image": "<base64>", "mirrored": true }
 ```
+
+`mirrored` (opcional, padrão `false`, aceito nas rotas de detecção, reconhecimento, landmarks e
+expressões): com `true`, os rótulos da `annotated_image` saem invertidos para ficarem legíveis
+quando a interface exibe a imagem espelhada (`scaleX(-1)`). Caixas, coordenadas e pose não mudam.
+O frontend sempre envia `true`.
+
 ```json
 {
   "faces": [{ "x": 120, "y": 80, "width": 140, "height": 160, "confidence": 0.91 }],
@@ -451,8 +462,12 @@ O que `scores` e `confidence` significam depende de `method`:
 - **`"deepface"`:** os `scores` são a saída do modelo (0–1 por expressão) e **não são
   probabilidades calibradas**. `confidence` repete o score da expressão dominante. A interface
   mostra os valores em decimal ("score do modelo: 0,71"), sem "%".
-- **`"heuristic"`:** quando o DeepFace não está instalado ou falha, os `scores` são **valores
-  fixos** escolhidos pelo brilho e pelo contraste do rosto (ex.: 0,6 / 0,2 / 0,2). É uma
+- **`"heuristic"`:** quando o DeepFace não está instalado ou falha, a expressão (Feliz, Surpresa
+  ou Neutro) vem da geometria dos 68 landmarks do dlib — largura e cantos da boca, abertura dos
+  lábios e altura das sobrancelhas, relativas à distância entre os olhos —, sem depender da
+  iluminação. Sem o modelo de landmarks, cai no brilho e no contraste do rosto (fraco). Os
+  limiares são estimativas, não calibradas. Os `scores` são **valores fixos** por classe
+  (ex.: 0,6 / 0,2 / 0,2). É uma
   estimativa aproximada, **não** uma probabilidade nem uma medida estatística, e `confidence` é
   só o valor fixo da expressão dominante. A interface mostra apenas a expressão com o selo
   "estimativa aproximada", sem números nem barras. `method_used` diz qual dos dois caminhos foi
@@ -543,7 +558,7 @@ uv run pytest tests/test_detection.py -v
 uv run pytest -k "pose or landmarks" -v
 ```
 
-Contagem de `uv run pytest --collect-only` (2026-12-07): **216 testes em 9 arquivos**.
+Contagem de `uv run pytest --collect-only` (2026-12-18): **237 testes em 10 arquivos**.
 
 | Arquivo | Testes | Cobertura |
 |---------|-------:|-----------|
@@ -554,8 +569,9 @@ Contagem de `uv run pytest --collect-only` (2026-12-07): **216 testes em 9 arqui
 | `test_storage.py` | 25 | Leitura, gravação atômica, permissão 0600, edição |
 | `test_limits.py` | 24 | Limite de concorrência (429), parse da env, descarte do corpo (413) |
 | `test_tracking.py` | 20 | `POST /landmarks`, geometria da pose, carga do dlib e fallback (`landmarks_status`) |
-| `test_expressions.py` | 22 | `POST /analyze`, DeepFace simulado, rótulo da imagem anotada |
+| `test_expressions.py` | 31 | `POST /analyze`, DeepFace simulado, heurística por landmarks, rótulo da imagem anotada |
 | `test_download_models.py` | 5 | Download do modelo do dlib |
+| `test_mirrored_labels.py` | 12 | Rótulos invertidos com `mirrored` e repasse do campo nas quatro rotas |
 
 ### Frontend
 
@@ -567,12 +583,12 @@ npm run test:watch    # modo watch
 npm run test:coverage # com cobertura HTML
 ```
 
-Contagem de `npm test` (2026-12-07): **110 testes em 6 arquivos**.
+Contagem de `npm test` (2026-12-18): **117 testes em 6 arquivos**.
 
 | Arquivo | Testes | Cobertura |
 |---------|-------:|-----------|
-| `api.test.ts` | 45 | Todos os métodos do cliente HTTP, chave de API, mensagens de 401/409/413/429/503 |
-| `components.test.tsx` | 40 | ResultPanel, CameraFeed, RegisterModal, FaceList, ApiKeyField, RecognitionPage sem chave |
+| `api.test.ts` | 49 | Todos os métodos do cliente HTTP, chave de API, mensagens de 401/409/413/429/503, envio de `mirrored` |
+| `components.test.tsx` | 43 | ResultPanel, CameraFeed, RegisterModal (chave no próprio modal), FaceList, ApiKeyField, RecognitionPage sem chave |
 | `pages.test.tsx` | 9 | Modo contínuo (um quadro por vez) e rótulos dos indicadores |
 | `useAnalysis.test.ts` | 7 | Análise única/contínua, descarte de respostas obsoletas |
 | `useCamera.test.ts` | 5 | Estados, erro de permissão |
@@ -646,7 +662,8 @@ facial-app/
 │       ├── test_limits.py
 │       ├── test_tracking.py
 │       ├── test_expressions.py
-│       └── test_download_models.py
+│       ├── test_download_models.py
+│       └── test_mirrored_labels.py
 │
 └── frontend/
     ├── .env.example            # VITE_API_URL (opcional)

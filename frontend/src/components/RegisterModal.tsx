@@ -3,6 +3,7 @@
  */
 
 import { useState } from "react";
+import { ApiKeyField } from "@/components/ApiKeyField";
 import { ApiRequestError, api, hasApiKey } from "@/services/api";
 
 interface Props {
@@ -22,7 +23,14 @@ export function RegisterModal({
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [keyMissing] = useState(() => !hasApiKey());
+  const [keyConfigured, setKeyConfigured] = useState(hasApiKey);
+
+  /** Salvar ou apagar a chave aqui também atualiza o campo da página. */
+  const handleKeyChange = (configured: boolean): void => {
+    setKeyConfigured(configured);
+    setError(null);
+    onAuthChange?.();
+  };
 
   const handleRegister = async (): Promise<void> => {
     if (!name.trim()) {
@@ -43,7 +51,10 @@ export function RegisterModal({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao registrar.");
-      if (err instanceof ApiRequestError && err.status === 401) onAuthChange?.();
+      if (err instanceof ApiRequestError && err.status === 401) {
+        setKeyConfigured(hasApiKey());
+        onAuthChange?.();
+      }
     } finally {
       setLoading(false);
     }
@@ -91,11 +102,14 @@ export function RegisterModal({
             />
           </div>
 
-          {keyMissing && (
-            <p className="info-box">
-              Configure a chave de API (campo &quot;Chave de API&quot; na página) antes de
-              cadastrar.
-            </p>
+          {!keyConfigured && (
+            <>
+              <p className="info-box">
+                Configure a chave de API para cadastrar: cole a FACEVISION_API_KEY do servidor e
+                salve.
+              </p>
+              <ApiKeyField configured={false} onChange={handleKeyChange} />
+            </>
           )}
 
           {error && (
@@ -112,7 +126,8 @@ export function RegisterModal({
           <button
             className="btn-primary"
             onClick={() => void handleRegister()}
-            disabled={loading}
+            disabled={loading || !keyConfigured}
+            title={keyConfigured ? undefined : "Salve a chave de API primeiro"}
             type="button"
           >
             {loading ? "Registrando..." : "Registrar"}
