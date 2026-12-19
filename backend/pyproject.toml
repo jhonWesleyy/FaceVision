@@ -21,6 +21,7 @@ dependencies = [
 expressions = [
     "deepface>=0.0.92",
     "tf-keras>=2.16",
+    "werkzeug>=3",  # deepface 0.0.103 importa werkzeug sem declará-lo
 ]
 
 [dependency-groups]
