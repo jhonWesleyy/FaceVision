@@ -12,7 +12,9 @@ import pytest
 
 import routers.expressions as expressions_module
 from models.schemas import BoundingBox, ExpressionResult
-from tests.conftest import make_blank_image
+from routers import tracking
+from routers.tracking import STATUS_MODEL_MISSING, LandmarksState
+from tests.conftest import img_to_b64, make_blank_image
 
 if TYPE_CHECKING:
     import numpy as np
@@ -243,3 +245,133 @@ class TestAnnotatedLabel:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         assert self._texts(monkeypatch, "deepface") == ["Feliz (score 0.50)"]
+
+
+# ── Heurística por landmarks ──────────────────────────────────────────────────
+
+
+def _points(
+    *,
+    corners: tuple[float, float, float] = (22.0, 78.0, 90.0),
+    inner_lips: tuple[float, float] = (90.0, 92.0),
+    brow_y: float = -28.0,
+) -> NDArray[np.float64]:
+    """68 pontos sintéticos: olhos a 100 px um do outro; só os índices usados importam.
+
+    ``corners`` = (x do canto 48, x do canto 54, y dos dois); ``inner_lips`` = y de 62 e 66.
+    """
+    import numpy as np
+
+    pts = np.zeros((68, 2), dtype=np.float64)
+    pts[36], pts[45] = (0.0, 0.0), (100.0, 0.0)
+    pts[37:39, 1] = -5.0
+    pts[43:45, 1] = -5.0
+    pts[17:27, 1] = brow_y
+    left_x, right_x, corner_y = corners
+    pts[48], pts[54] = (left_x, corner_y), (right_x, corner_y)
+    pts[62], pts[66] = (50.0, inner_lips[0]), (50.0, inner_lips[1])
+    return pts
+
+
+_NEUTRAL = _points()
+_SMILE = _points(corners=(15.0, 85.0, 84.0))
+_SURPRISE = _points(corners=(28.0, 72.0, 92.0), inner_lips=(86.0, 104.0), brow_y=-38.0)
+
+
+class TestLandmarkMetrics:
+    def test_neutral_metrics(self) -> None:
+        m = expressions_module.landmark_metrics(_points())
+        assert m is not None
+        assert m.mouth_width == pytest.approx(0.56)
+        assert m.corner_lift == pytest.approx(0.01)
+        assert m.mouth_open == pytest.approx(2 / 56)
+        assert m.brow_raise == pytest.approx(0.23)
+
+    def test_degenerate_face_returns_none(self) -> None:
+        import numpy as np
+
+        assert expressions_module.landmark_metrics(np.zeros((68, 2))) is None
+
+    @pytest.mark.parametrize(
+        ("shape", "expected"),
+        [(_NEUTRAL, "Neutro"), (_SMILE, "Feliz"), (_SURPRISE, "Surpresa")],
+        ids=["neutro", "sorriso", "surpresa"],
+    )
+    def test_classification(self, shape: NDArray[np.float64], expected: str) -> None:
+        m = expressions_module.landmark_metrics(shape)
+        assert m is not None
+        assert expressions_module.classify_metrics(m) == expected
+
+    def test_smile_wins_over_open_mouth_and_raised_brows(self) -> None:
+        pts = _points(corners=(15.0, 85.0, 84.0), inner_lips=(86.0, 104.0), brow_y=-38.0)
+        m = expressions_module.landmark_metrics(pts)
+        assert m is not None
+        assert expressions_module.classify_metrics(m) == "Feliz"
+
+    def test_scale_does_not_matter(self) -> None:
+        """Mesma geometria em outra escala ⇒ mesma classe (medidas relativas aos olhos)."""
+        a = expressions_module.landmark_metrics(_SMILE)
+        b = expressions_module.landmark_metrics(_SMILE * 2.5)
+        assert a is not None
+        assert b is not None
+        assert expressions_module.classify_metrics(a) == expressions_module.classify_metrics(b)
+
+
+class _FakePoint:
+    def __init__(self, x: float, y: float) -> None:
+        self.x, self.y = round(x), round(y)
+
+
+class _FakeShape:
+    def __init__(self, pts: NDArray[np.float64]) -> None:
+        self._pts = pts
+
+    def part(self, index: int, /) -> _FakePoint:
+        return _FakePoint(*self._pts[index])
+
+
+class _FakePredictor:
+    def __init__(self, pts: NDArray[np.float64]) -> None:
+        self.pts = pts
+        self.calls = 0
+
+    def __call__(self, _image: object, _rect: object, /) -> _FakeShape:
+        self.calls += 1
+        return _FakeShape(self.pts)
+
+
+class TestHeuristicWithLandmarks:
+    def _post(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, image_b64: str
+    ) -> dict[str, object]:
+        monkeypatch.setattr(expressions_module, "DEEPFACE_AVAILABLE", False)
+        _one_face_for_heuristic(monkeypatch)
+        data: dict[str, object] = client.post(_URL, json={"image": image_b64}).json()
+        return data
+
+    def test_uses_landmarks_when_available(
+        self, client: TestClient, blank_image_b64: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Pontos reduzidos à metade e deslocados para caberem na caixa simulada (20..120).
+        predictor = _FakePredictor(_SMILE * 0.5 + 40)
+        monkeypatch.setattr(tracking, "_LANDMARKS", LandmarksState(None, predictor, None))
+        data = self._post(client, monkeypatch, blank_image_b64)
+        faces = data["faces"]
+        assert isinstance(faces, list)
+        assert predictor.calls == 1
+        assert faces[0]["expression"] == "Feliz"
+        assert faces[0]["method"] == "heuristic"
+        assert faces[0]["confidence"] == pytest.approx(0.5)
+
+    def test_brightness_fallback_without_landmarks(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import numpy as np
+
+        monkeypatch.setattr(
+            tracking, "_LANDMARKS", LandmarksState(None, None, STATUS_MODEL_MISSING)
+        )
+        bright = img_to_b64(np.full((240, 320, 3), 200, dtype=np.uint8))
+        faces = self._post(client, monkeypatch, bright)["faces"]
+        assert isinstance(faces, list)
+        assert faces[0]["expression"] == "Feliz"

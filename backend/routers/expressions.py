@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import cv2
@@ -11,11 +12,14 @@ import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 
 from models.schemas import BoundingBox, ExpressionResult, ExpressionsResponse, ImagePayload
+from routers import tracking
 from services.face_service import ImageBGR, decode_image, draw_label, encode_image
 from services.limits import limit_image_concurrency
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
+
+    from routers.tracking import _Predictor, _Rect
 
 logger = logging.getLogger(__name__)
 
@@ -136,34 +140,125 @@ def _analyze_deepface(img: ImageBGR) -> list[ExpressionResult]:
     return results
 
 
-def _analyze_heuristic(img: ImageBGR) -> list[ExpressionResult]:
-    """Fallback heurístico via OpenCV quando DeepFace não está disponível.
+# ── Heurística por landmarks (68 pontos do dlib) ─────────────────────────────
+# Medidas normalizadas pela distância entre os cantos externos dos olhos (36 e 45), para não
+# depender da distância até a câmera; e geométricas, para não depender da iluminação.
+# Limiares iniciais estimados a partir de proporções faciais típicas (não calibrados).
+_SMILE_MIN_LIFT = 0.03  # cantos da boca acima do centro dos lábios
+_SMILE_MIN_WIDTH = 0.60  # largura da boca com cantos levantados
+_SMILE_WIDE_WIDTH = 0.70  # boca larga o bastante para contar como sorriso sozinha
+_SURPRISE_MIN_OPEN = 0.35  # abertura interna dos lábios / largura da boca
+_SURPRISE_MIN_BROW = 0.28  # sobrancelhas acima da pálpebra superior
 
-    Usa média e desvio padrão de intensidade como proxy de expressão.
+_SCORES: dict[str, dict[str, float]] = {
+    "Feliz": {"Feliz": 0.5, "Neutro": 0.3, "Surpresa": 0.2},
+    "Surpresa": {"Surpresa": 0.6, "Feliz": 0.2, "Neutro": 0.2},
+    "Neutro": {"Neutro": 0.6, "Triste": 0.2, "Feliz": 0.2},
+}
+
+
+@dataclass(frozen=True)
+class MouthBrowMetrics:
+    """Medidas geométricas de um rosto, em unidades da distância entre os olhos."""
+
+    mouth_width: float
+    corner_lift: float
+    mouth_open: float
+    brow_raise: float
+
+
+def _dist(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
+    return float(np.linalg.norm(a - b))
+
+
+def landmark_metrics(points: NDArray[np.float64]) -> MouthBrowMetrics | None:
+    """Calcula as medidas a partir dos 68 pontos (x, y); None se o rosto for degenerado."""
+    eye_span = _dist(points[36], points[45])
+    mouth_span = _dist(points[48], points[54])
+    if eye_span < 1.0 or mouth_span < 1.0:
+        return None
+
+    # Y cresce para baixo: positivo = cantos acima do centro dos lábios internos.
+    lips_center_y = (points[62, 1] + points[66, 1]) / 2.0
+    corners_y = (points[48, 1] + points[54, 1]) / 2.0
+
+    # Sobrancelha direita (17-21) sobre a pálpebra 37-38; esquerda (22-26) sobre 43-44.
+    brow_y = (np.mean(points[17:22, 1]) + np.mean(points[22:27, 1])) / 2.0
+    lid_y = (np.mean(points[37:39, 1]) + np.mean(points[43:45, 1])) / 2.0
+
+    return MouthBrowMetrics(
+        mouth_width=mouth_span / eye_span,
+        corner_lift=float(lips_center_y - corners_y) / eye_span,
+        mouth_open=_dist(points[62], points[66]) / mouth_span,
+        brow_raise=float(lid_y - brow_y) / eye_span,
+    )
+
+
+def classify_metrics(m: MouthBrowMetrics) -> str:
+    """Feliz, Surpresa ou Neutro. Sorriso tem prioridade (gargalhada também abre a boca)."""
+    smiling = (
+        m.corner_lift >= _SMILE_MIN_LIFT and m.mouth_width >= _SMILE_MIN_WIDTH
+    ) or m.mouth_width >= _SMILE_WIDE_WIDTH
+    if smiling:
+        return "Feliz"
+    if m.mouth_open >= _SURPRISE_MIN_OPEN and m.brow_raise >= _SURPRISE_MIN_BROW:
+        return "Surpresa"
+    return "Neutro"
+
+
+def _dlib_rect(top: int, right: int, bottom: int, left: int) -> _Rect:
+    import dlib  # só chamado com o preditor carregado, logo o dlib existe
+
+    rect: _Rect = dlib.rectangle(left, top, right, bottom)
+    return rect
+
+
+def _landmark_expression(
+    predictor: _Predictor, gray: NDArray[np.uint8], box: tuple[int, int, int, int]
+) -> str | None:
+    top, right, bottom, left = box
+    shape = predictor(gray, _dlib_rect(top, right, bottom, left))
+    points = np.array([(shape.part(i).x, shape.part(i).y) for i in range(68)], np.float64)
+    metrics = landmark_metrics(points)
+    return None if metrics is None else classify_metrics(metrics)
+
+
+def _brightness_expression(gray: NDArray[np.uint8], box: tuple[int, int, int, int]) -> str:
+    """Último recurso sem landmarks: brilho da região (fraco, depende da iluminação)."""
+    top, right, bottom, left = box
+    roi: NDArray[np.uint8] = gray[top:bottom, left:right]
+    if float(np.std(roi)) > 60:
+        return "Surpresa"
+    if float(np.mean(roi)) > 140:
+        return "Feliz"
+    return "Neutro"
+
+
+def _analyze_heuristic(img: ImageBGR) -> list[ExpressionResult]:
+    """Fallback heurístico quando o DeepFace não está disponível ou falha.
+
+    Com o modelo de 68 landmarks do dlib (o mesmo do rastreamento), classifica pela
+    geometria da boca e das sobrancelhas; sem ele, usa o brilho da região do rosto.
 
     Args:
         img: Imagem BGR de entrada.
 
     Returns:
-        Lista de ExpressionResult com scores aproximados.
+        Lista de ExpressionResult com scores aproximados (fixos por classe).
     """
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     gray = np.asarray(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), dtype=np.uint8)
+    predictor = tracking._LANDMARKS.predictor  # lido a cada chamada (os testes trocam)
 
     locations: list[tuple[int, int, int, int]] = face_recognition.face_locations(rgb)
     results: list[ExpressionResult] = []
 
     for top, right, bottom, left in locations:
-        roi: NDArray[np.uint8] = gray[top:bottom, left:right]
-        mean_val = float(np.mean(roi))
-        std_val = float(np.std(roi))
-
-        if std_val > 60:
-            dominant, scores = "Surpresa", {"Surpresa": 0.6, "Feliz": 0.2, "Neutro": 0.2}
-        elif mean_val > 140:
-            dominant, scores = "Feliz", {"Feliz": 0.5, "Neutro": 0.3, "Surpresa": 0.2}
-        else:
-            dominant, scores = "Neutro", {"Neutro": 0.6, "Triste": 0.2, "Feliz": 0.2}
+        box = (top, right, bottom, left)
+        dominant = _landmark_expression(predictor, gray, box) if predictor else None
+        if dominant is None:
+            dominant = _brightness_expression(gray, box)
+        scores = dict(_SCORES[dominant])
 
         results.append(
             ExpressionResult(
