@@ -2,7 +2,7 @@
 
 > Plataforma de reconhecimento facial em tempo real — FastAPI · OpenCV · face_recognition · React · TypeScript
 
-[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/jhonWesleyy/FaceVision/actions/workflows/ci.yml/badge.svg)](https://github.com/jhonWesleyy/FaceVision/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.158-009688?style=flat&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat&logo=react&logoColor=black)
