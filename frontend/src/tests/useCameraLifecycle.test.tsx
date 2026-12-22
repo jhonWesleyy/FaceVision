@@ -127,6 +127,6 @@ describe("useCamera: ciclo de vida do stream", () => {
     expect(stopTrack).toHaveBeenCalled();
     expect(camera().videoRef.current?.srcObject ?? null).toBeNull();
     expect(camera().active).toBe(false);
-    expect(camera().error).toBe("Reprodução bloqueada");
+    expect(camera().error).toBe("Não foi possível exibir o vídeo da câmera.");
   });
 });

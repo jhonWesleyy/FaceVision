@@ -48,7 +48,50 @@ describe("useCamera", () => {
       await result.current.start();
     });
 
-    expect(result.current.error).toBe("Permissão negada");
+    // Erro sem nome conhecido: mensagem genérica em português, nunca o texto cru do navegador.
+    expect(result.current.error).toBe("Sem acesso à câmera.");
+    expect(result.current.active).toBe(false);
+  });
+
+  it.each([
+    ["NotAllowedError", "Permissão para usar a câmera negada. Libere o acesso nas configurações do navegador."],
+    ["SecurityError", "Permissão para usar a câmera negada. Libere o acesso nas configurações do navegador."],
+    ["NotFoundError", "Nenhuma câmera encontrada neste dispositivo."],
+    ["OverconstrainedError", "Nenhuma câmera encontrada neste dispositivo."],
+    ["NotReadableError", "A câmera está em uso por outro aplicativo ou indisponível."],
+    ["AbortError", "A câmera está em uso por outro aplicativo ou indisponível."],
+  ])("traduz %s do getUserMedia", async (name, expected) => {
+    Object.defineProperty(globalThis.navigator, "mediaDevices", {
+      writable: true,
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue(new DOMException("Permission denied", name)),
+      },
+    });
+
+    const { result } = renderHook(() => useCamera());
+
+    await act(async () => {
+      await result.current.start();
+    });
+
+    expect(result.current.error).toBe(expected);
+  });
+
+  it("sem navigator.mediaDevices (página sem HTTPS): avisa que precisa de conexão segura", async () => {
+    Object.defineProperty(globalThis.navigator, "mediaDevices", {
+      writable: true,
+      value: undefined,
+    });
+
+    const { result } = renderHook(() => useCamera());
+
+    await act(async () => {
+      await result.current.start();
+    });
+
+    expect(result.current.error).toBe(
+      "Câmera indisponível: o navegador só libera a câmera em HTTPS ou em localhost.",
+    );
     expect(result.current.active).toBe(false);
   });
 

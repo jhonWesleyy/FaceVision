@@ -26,6 +26,35 @@ function stopTracks(stream: Pick<MediaStream, "getTracks">): void {
   });
 }
 
+const MSG_PERMISSAO = "Permissão para usar a câmera negada. Libere o acesso nas configurações do navegador.";
+const MSG_SEM_CAMERA = "Nenhuma câmera encontrada neste dispositivo.";
+const MSG_OCUPADA = "A câmera está em uso por outro aplicativo ou indisponível.";
+const MSG_SEM_HTTPS = "Câmera indisponível: o navegador só libera a câmera em HTTPS ou em localhost.";
+const MSG_REPRODUCAO = "Não foi possível exibir o vídeo da câmera.";
+const MSG_GENERICA = "Sem acesso à câmera.";
+
+/** Mensagem em português por `name` do erro do `getUserMedia` (o texto do navegador vem em inglês). */
+const MENSAGENS_GET_USER_MEDIA: Readonly<Record<string, string>> = {
+  NotAllowedError: MSG_PERMISSAO,
+  SecurityError: MSG_PERMISSAO,
+  NotFoundError: MSG_SEM_CAMERA,
+  OverconstrainedError: MSG_SEM_CAMERA,
+  NotReadableError: MSG_OCUPADA,
+  AbortError: MSG_OCUPADA,
+};
+
+/**
+ * Traduz o erro do `getUserMedia`. Lê o campo `name` sem `instanceof`: no jsdom o
+ * `DOMException` não herda de `Error`. Nome desconhecido cai na mensagem genérica.
+ */
+function cameraErrorMessage(err: unknown): string {
+  const name =
+    typeof err === "object" && err !== null && "name" in err && typeof err.name === "string"
+      ? err.name
+      : "";
+  return MENSAGENS_GET_USER_MEDIA[name] ?? MSG_GENERICA;
+}
+
 export function useCamera(): UseCameraReturn {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -39,9 +68,18 @@ export function useCamera(): UseCameraReturn {
     const gen = generation.current;
     setError(null);
 
+    // Fora de HTTPS/localhost o navegador nem expõe mediaDevices (ex.: celular pela rede local),
+    // embora o lib.dom o declare sempre presente.
+    const devices = navigator.mediaDevices as MediaDevices | undefined;
+    if (!devices) {
+      setActive(false);
+      setError(MSG_SEM_HTTPS);
+      return;
+    }
+
     let stream: MediaStream | null = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      stream = await devices.getUserMedia({
         video: { width: 640, height: 480, facingMode: "user" },
         audio: false,
       });
@@ -71,7 +109,8 @@ export function useCamera(): UseCameraReturn {
       }
       if (gen !== generation.current) return;
       setActive(false);
-      setError(err instanceof Error ? err.message : "Sem acesso à câmera");
+      // Com stream na mão, quem falhou foi o play(), não a permissão.
+      setError(stream ? MSG_REPRODUCAO : cameraErrorMessage(err));
     }
   }, []);
 
